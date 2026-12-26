@@ -44,6 +44,9 @@
       --amber-bg: #fef3c7;
       --amber-border: #d97706;
       --amber-text: #92400e;
+      --violet-bg: #ede9fe;
+      --violet-border: #8b5cf6;
+      --violet-text: #5b21b6;
     }
 
     [data-theme="dark"] {
@@ -62,6 +65,9 @@
       --amber-bg: #451a03;
       --amber-border: #fbbf24;
       --amber-text: #fde68a;
+      --violet-bg: #2e1065;
+      --violet-border: #a78bfa;
+      --violet-text: #ddd6fe;
     }
 
     * { box-sizing: border-box; }
@@ -188,6 +194,10 @@
       transition: border-color 0.16s ease, transform 0.16s ease;
     }
 
+    .post-card + .post-card {
+      margin-top: 16px;
+    }
+
     .post-card:hover {
       border-color: var(--blue-border);
       transform: translateY(-1px);
@@ -210,6 +220,16 @@
       background: var(--amber-bg);
       color: var(--amber-text);
       border: 1px solid var(--amber-border);
+      font-weight: 600;
+      font-size: 11px;
+    }
+
+    .tag-walkthrough {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--violet-bg);
+      color: var(--violet-text);
+      border: 1px solid var(--violet-border);
       font-weight: 600;
       font-size: 11px;
     }
@@ -250,6 +270,19 @@
     </section>
 
     <h2 class="section-label">Writing</h2>
+
+    <a class="post-card" href="/posts/inside-a-provably-safe-gpu-kernel/">
+      <div class="post-card-meta">
+        <span>2026-12-26</span>
+        <span>&middot;</span>
+        <span>3.5 min read</span>
+        <span class="tag-walkthrough">walkthrough</span>
+      </div>
+      <div class="post-card-title">Inside a Provably Safe GPU Kernel: From Spec to Proof</div>
+      <p class="post-card-desc">
+        Today, software engineering has pretty much become specification engineering. Walk through how Lean 4 verifies a single Rust GPU kernel's safety specification, start to finish.
+      </p>
+    </a>
 
     <a class="post-card" href="/posts/provably-safe-gpu-kernels/">
       <div class="post-card-meta">

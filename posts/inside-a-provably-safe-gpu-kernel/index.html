@@ -1,0 +1,1835 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inside a Provably Safe GPU Kernel: From Spec to Proof | Nihal Pasham</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <meta name="author" content="Nihal Pasham" />
+  <meta name="description" content="Today, software engineering has pretty much become specification engineering. In this post, we take a single Rust GPU kernel and walk through how Lean 4 verifies its safety specification, start to finish." />
+  <meta property="og:site_name" content="Nihal Pasham" />
+  <meta property="og:title" content="Inside a Provably Safe GPU Kernel: From Spec to Proof" />
+  <meta property="og:description" content="Today, software engineering has pretty much become specification engineering. In this post, we take a single Rust GPU kernel and walk through how Lean 4 verifies its safety specification, start to finish." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://nihalpasham.github.io/posts/inside-a-provably-safe-gpu-kernel/" />
+  <meta property="og:image" content="https://nihalpasham.github.io/posts/inside-a-provably-safe-gpu-kernel/og-card.png?v=1" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Inside a Provably Safe GPU Kernel: Export MirFunc, Check in 1 Pass, Audit the 8-Line Spec, and Prove in Lean 4 with 0 sorryAx" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Inside a Provably Safe GPU Kernel: From Spec to Proof" />
+  <meta name="twitter:description" content="Today, software engineering has pretty much become specification engineering. In this post, we take a single Rust GPU kernel and walk through how Lean 4 verifies its safety specification, start to finish." />
+  <meta name="twitter:image" content="https://nihalpasham.github.io/posts/inside-a-provably-safe-gpu-kernel/og-card.png?v=1" />
+  <script>
+    (function () {
+      var saved = localStorage.getItem('np-theme');
+      if (saved === 'dark' || saved === 'light') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <style>
+    :root, [data-theme="light"] {
+      --bg: #ffffff;
+      --bg-subtle: #f8fafc;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --slate-outline: #334155;
+      --fg: #0f172a;
+      --fg-body: #1e293b;
+      --fg-muted: #64748b;
+      --fg-dim: #94a3b8;
+
+      --blue-bg: #dbeafe;
+      --blue-soft: #eff6ff;
+      --blue-border: #3b82f6;
+      --blue-text: #1e40af;
+
+      --violet-bg: #ede9fe;
+      --violet-soft: #f5f3ff;
+      --violet-border: #8b5cf6;
+      --violet-text: #5b21b6;
+
+      --emerald-bg: #dcfce7;
+      --emerald-soft: #f0fdf4;
+      --emerald-border: #059669;
+      --emerald-text: #065f46;
+
+      --amber-bg: #fef3c7;
+      --amber-soft: #fffbeb;
+      --amber-border: #d97706;
+      --amber-text: #92400e;
+
+      --red-bg: #fee2e2;
+      --red-soft: #fef2f2;
+      --red-border: #dc2626;
+      --red-text: #991b1b;
+
+      --code-bg: #0f172a;
+      --code-fg: #e2e8f0;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b0f17;
+      --bg-subtle: #111827;
+      --surface: #151e2e;
+      --surface-alt: #1e293b;
+      --border: #263348;
+      --border-strong: #3b4c66;
+      --slate-outline: #94a3b8;
+      --fg: #f8fafc;
+      --fg-body: #cbd5e1;
+      --fg-muted: #94a3b8;
+      --fg-dim: #64748b;
+
+      --blue-bg: #172554;
+      --blue-soft: #111c3d;
+      --blue-border: #60a5fa;
+      --blue-text: #bfdbfe;
+
+      --violet-bg: #2e1065;
+      --violet-soft: #1e1145;
+      --violet-border: #a78bfa;
+      --violet-text: #ddd6fe;
+
+      --emerald-bg: #064e3b;
+      --emerald-soft: #052e24;
+      --emerald-border: #34d399;
+      --emerald-text: #a7f3d0;
+
+      --amber-bg: #451a03;
+      --amber-soft: #2e1304;
+      --amber-border: #fbbf24;
+      --amber-text: #fde68a;
+
+      --red-bg: #450a0a;
+      --red-soft: #2c0b0e;
+      --red-border: #f87171;
+      --red-text: #fecaca;
+
+      --code-bg: #090d14;
+      --code-fg: #e2e8f0;
+      --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg-body);
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      line-height: 1.72;
+      font-size: 17.5px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .progress-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 3px;
+      width: 0%;
+      background: linear-gradient(90deg, var(--blue-border), var(--violet-border), var(--emerald-border));
+      z-index: 100;
+      transition: width 0.08s linear;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--fg);
+      text-decoration: none;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--emerald-border);
+      box-shadow: 0 0 0 4px var(--emerald-bg);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--violet-bg);
+      color: var(--violet-text);
+      border: 1px solid var(--violet-border);
+    }
+
+    .theme-btn {
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--fg);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--blue-border);
+    }
+
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 48px 24px 96px;
+    }
+
+    .post-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--fg-muted);
+      margin-bottom: 14px;
+    }
+
+    .post-meta .sep { color: var(--fg-dim); }
+
+    h1 {
+      font-size: clamp(30px, 4.4vw, 41px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      font-weight: 800;
+      color: var(--fg);
+      margin: 0 0 16px;
+    }
+
+    .subtitle {
+      font-size: 19.5px;
+      line-height: 1.52;
+      color: var(--fg-muted);
+      margin: 0 0 28px;
+      font-weight: 400;
+    }
+
+    h2 {
+      font-size: 24.5px;
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      font-weight: 700;
+      color: var(--fg);
+      margin: 52px 0 16px;
+    }
+
+    p { margin: 0 0 18px; }
+    ul, ol { margin: 0 0 22px; padding-left: 22px; }
+    li { margin-bottom: 8px; }
+
+    strong { color: var(--fg); font-weight: 650; }
+
+    a {
+      color: var(--blue-border);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    code {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85em;
+      background: var(--surface-alt);
+      color: var(--fg);
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+
+    .thesis-callout {
+      background: var(--blue-soft);
+      border: 1.5px solid var(--blue-border);
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin: 22px 0 28px;
+      font-size: 15.5px;
+      line-height: 1.6;
+    }
+
+    .thesis-callout-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--blue-text);
+      margin-bottom: 6px;
+    }
+
+    .code-card {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: 12px;
+      border: 1px solid #1e293b;
+      margin: 22px 0 26px;
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+    }
+
+    .code-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 16px;
+      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: #94a3b8;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .code-card pre {
+      margin: 0;
+      padding: 16px 20px;
+      overflow-x: auto;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13.2px;
+      line-height: 1.62;
+    }
+
+    .code-card code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font-size: inherit;
+    }
+
+    .tok-attr { color: #34d399; font-weight: 600; }
+    .tok-contract { color: #60a5fa; }
+    .tok-kw { color: #c084fc; font-weight: 600; }
+    .tok-fn { color: #fde047; }
+    .tok-ty { color: #67e8f9; }
+    .tok-cm { color: #94a3b8; }
+    .tok-str { color: #fca5a5; }
+
+    /* =====================================================================
+       BREAKOUT VISUAL CARDS
+       ===================================================================== */
+    .viz-card {
+      width: min(920px, calc(100vw - 32px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      margin-top: 28px;
+      margin-bottom: 34px;
+      background: var(--bg-subtle);
+      border: 2px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 22px 24px 18px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .viz-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .viz-title-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .viz-eyebrow {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--fg-muted);
+    }
+
+    .viz-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--fg);
+      margin: 0;
+    }
+
+    .viz-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .seg-btn {
+      font-family: 'Inter', sans-serif;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--fg-muted);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--fg);
+      border-color: var(--fg-muted);
+    }
+
+    .seg-btn.active-safe {
+      background: var(--emerald-bg);
+      border-color: var(--emerald-border);
+      color: var(--emerald-text);
+    }
+
+    .seg-btn.active-danger {
+      background: var(--red-bg);
+      border-color: var(--red-border);
+      color: var(--red-text);
+    }
+
+    .seg-btn.active-neutral {
+      background: var(--blue-bg);
+      border-color: var(--blue-border);
+      color: var(--blue-text);
+    }
+
+    .viz-caption {
+      margin-top: 14px;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--fg-muted);
+      text-align: center;
+    }
+
+    /* =====================================================================
+       VISUAL 1: SIDE-BY-SIDE LEAN <-> DESUGARED RUST CLOSURES
+       ===================================================================== */
+    .v1-grid {
+      display: grid;
+      grid-template-columns: 0.88fr 1.12fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .v1-grid { grid-template-columns: 1fr; }
+    }
+
+    .v1-pane {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 12px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      line-height: 1.56;
+      overflow-x: auto;
+    }
+
+    .v1-pane-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #94a3b8;
+      padding: 0 6px 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .v1-line {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border-left: 3px solid transparent;
+      cursor: pointer;
+      color: #e2e8f0;
+      opacity: 0.62;
+      transition: all 0.16s ease;
+      white-space: pre;
+    }
+
+    .v1-line:hover {
+      background: rgba(255, 255, 255, 0.05);
+      opacity: 0.9;
+    }
+
+    .v1-line.is-active {
+      background: rgba(96, 165, 250, 0.17);
+      border-left-color: #60a5fa;
+      color: #f8fafc;
+      opacity: 1;
+    }
+
+    .v1-lnum {
+      color: #64748b;
+      font-size: 10.5px;
+      user-select: none;
+      min-width: 18px;
+    }
+
+    .v1-line.is-active .v1-lnum {
+      color: #93c5fd;
+    }
+
+    .elab-explain {
+      margin-top: 12px;
+      background: var(--surface);
+      border: 1.5px solid var(--blue-border);
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 14px;
+      line-height: 1.52;
+      color: var(--fg-body);
+    }
+
+    /* =====================================================================
+       VISUAL 2: SYMTABLE + 4 EVENT LISTS + *Opt FAIL-CLOSED SVG
+       ===================================================================== */
+    .viz-svg-wrap {
+      width: 100%;
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 10px;
+      overflow: hidden;
+    }
+
+    .viz-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    @keyframes flowDash {
+      to { stroke-dashoffset: -24; }
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 0.35; transform: scale(0.92); }
+      50%      { opacity: 1; transform: scale(1.12); }
+    }
+
+    .anim-dash {
+      stroke-dasharray: 6 6;
+      animation: flowDash 1.1s linear infinite;
+    }
+
+    .anim-pulse {
+      animation: pulseDot 2.2s ease-in-out infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+
+    /* =====================================================================
+       VISUAL 3: FINDING VS CHECKING ANIMATION
+       ===================================================================== */
+    @keyframes loopOrbit {
+      0%   { stroke-dashoffset: 160; }
+      100% { stroke-dashoffset: 0; }
+    }
+
+    .anim-orbit {
+      stroke-dasharray: 10 6;
+      animation: loopOrbit 2.4s linear infinite;
+    }
+
+    .v3-row-group {
+      cursor: pointer;
+    }
+
+    .v3-box-rect {
+      transition: stroke 0.22s ease, stroke-width 0.22s ease, fill 0.22s ease;
+    }
+
+    #v3CenterArrow {
+      transition: transform 0.28s ease;
+    }
+
+    .paused .anim-orbit,
+    .paused .anim-dash,
+    .paused .anim-pulse {
+      animation-play-state: paused !important;
+    }
+
+    /* =====================================================================
+       VISUAL 4: INPUTENV & CONTRACT #1 (MirNoOobGlobal) INSPECTOR
+       ===================================================================== */
+    .env-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 740px) {
+      .env-split { grid-template-columns: 1fr; }
+    }
+
+    .env-half {
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 13px;
+    }
+
+    .env-half.pre-half { border-left: 4px solid var(--blue-border); }
+    .env-half.mid-half { border-left: 4px solid var(--amber-border); }
+
+    .env-half-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+      color: var(--fg);
+    }
+
+    .spec-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 780px) {
+      .spec-grid { grid-template-columns: 1fr; }
+    }
+
+    .spec-box {
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .spec-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      margin-bottom: 4px;
+      border: 1px solid transparent;
+      transition: all 0.2s ease;
+    }
+
+    .spec-line.st-if {
+      background: var(--surface-alt);
+      color: var(--fg-body);
+    }
+
+    .spec-line.st-pass {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+      color: var(--emerald-text);
+    }
+
+    .spec-line.st-skip {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: var(--amber-text);
+    }
+
+    .spec-line.st-fail {
+      background: var(--red-soft);
+      border-color: var(--red-border);
+      color: var(--red-text);
+      font-weight: 700;
+    }
+
+    .spec-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+
+    .st-pass .spec-tag { background: var(--emerald-bg); color: var(--emerald-text); }
+    .st-skip .spec-tag { background: var(--amber-bg); color: var(--amber-text); }
+    .st-fail .spec-tag { background: var(--red-bg); color: var(--red-text); }
+
+    /* =====================================================================
+       VISUAL 5: 7-STEP FULL PROOF STEPPER (vcNoOobGlobal_of_table + mir_vc)
+       ===================================================================== */
+    .step-pills {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 780px) {
+      .step-pills { grid-template-columns: repeat(4, 1fr); }
+    }
+
+    .step-pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 7px 6px;
+      border-radius: 8px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--fg-muted);
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.16s ease;
+    }
+
+    .step-pill:hover { border-color: var(--fg-muted); color: var(--fg); }
+
+    .step-pill.is-active {
+      background: var(--emerald-bg);
+      border-color: var(--emerald-border);
+      color: var(--emerald-text);
+      font-weight: 700;
+    }
+
+    .proof-workspace {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .proof-workspace { grid-template-columns: 1fr; }
+    }
+
+    .pw-code {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: 12px;
+      padding: 13px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.6px;
+      line-height: 1.55;
+      border: 1px solid #1e293b;
+    }
+
+    .pw-line {
+      padding: 5px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      border-left: 3px solid transparent;
+      margin-bottom: 3px;
+      color: #e2e8f0;
+      opacity: 0.62;
+      transition: all 0.16s ease;
+    }
+
+    .pw-line:hover { background: rgba(255, 255, 255, 0.05); opacity: 0.9; }
+
+    .pw-line.is-active {
+      background: rgba(52, 211, 153, 0.15);
+      border-left-color: #34d399;
+      color: #f8fafc;
+      opacity: 1;
+    }
+
+    .pw-sep {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #60a5fa;
+      margin: 8px 0 5px;
+      padding-left: 8px;
+      font-weight: 700;
+    }
+
+    .pw-state {
+      background: var(--surface);
+      border: 1.5px solid var(--emerald-border);
+      border-radius: 12px;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .pw-step-badge {
+      display: inline-block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--emerald-bg);
+      color: var(--emerald-text);
+      margin-bottom: 6px;
+    }
+
+    .pw-step-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--fg);
+      margin: 0 0 8px;
+    }
+
+    .pw-step-desc {
+      font-size: 13.8px;
+      line-height: 1.55;
+      color: var(--fg-body);
+      margin: 0;
+    }
+
+    .pw-goal-box {
+      background: var(--bg-subtle);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.8px;
+      line-height: 1.52;
+      color: var(--fg);
+    }
+
+    .pw-goal-hdr {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--fg-muted);
+      margin-bottom: 5px;
+    }
+
+    .post-footer {
+      margin-top: 64px;
+      padding-top: 28px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      font-size: 14.5px;
+      color: var(--fg-muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="progress-bar" id="progressBar"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-dot"></span>
+        <span>Nihal Pasham</span>
+      </a>
+      <div class="topbar-actions">
+        <span class="pill-badge">cuda-oxide &middot; walkthrough</span>
+        <button class="theme-btn" id="themeToggle" type="button">Dark mode</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <article>
+      <div class="post-meta">
+        <span>December 2026</span>
+        <span class="sep">&middot;</span>
+        <span>3.5 min read</span>
+        <span class="sep">&middot;</span>
+        <span>Rust &middot; Specifications &middot; Lean 4</span>
+      </div>
+
+      <h1>Inside a Provably Safe GPU Kernel: From Spec to Proof</h1>
+      <p class="subtitle">
+        Today, software engineering has pretty much become specification engineering. In this post, we take a single Rust GPU kernel and walk through how Lean 4 verifies its safety specification, start to finish.
+      </p>
+
+      <p>
+        When AI agents and optimizing compilers write and rewrite code faster than we can read it line by line, the specification becomes the one piece of code you actually have to get right.
+      </p>
+
+      <p>
+        In <a href="/posts/provably-safe-gpu-kernels/">Part 1</a>, we looked at how <code>#[verify]</code> works in <a href="https://github.com/NVIDIA/cuda-rust" target="_blank" rel="noopener"><code>cuda-oxide</code></a>: you write safety rules on a Rust kernel, Lean 4 checks them at compile time, and the compiler removes runtime bounds checks before emitting PTX.
+      </p>
+
+      <p>
+        Here, we will take our simplest kernel (<code>vecadd</code>), export its Lean file, and read <strong>one safety proof (<code>no_oob_idx(a)</code>) from top to bottom</strong>. You do not need to know any Lean or functional programming.
+      </p>
+
+      <div class="code-card">
+        <div class="code-card-header">
+          <span>examples/safe_vecadd/src/main.rs</span>
+          <span style="color:#34d399;">cargo oxide lean-export safe_vecadd --function vecadd</span>
+        </div>
+        <pre><code><span class="tok-attr">#[launch_contract(</span>
+    domain = 1,
+    block = (256, 1, 1),
+    <span class="tok-contract">requires = (a.len() &gt;= c.len(), b.len() &gt;= c.len())</span>,
+<span class="tok-attr">)]</span>
+<span class="tok-attr">#[verify(</span><span class="tok-contract">no_oob_idx(a, b, c), disjoint_writes(c), writes_all_elems(c)</span><span class="tok-attr">)]</span>
+<span class="tok-attr">#[kernel]</span>
+<span class="tok-kw">pub fn</span> <span class="tok-fn">vecadd</span>(a: &amp;[<span class="tok-ty">f32</span>], b: &amp;[<span class="tok-ty">f32</span>], <span class="tok-kw">mut</span> c: <span class="tok-ty">DisjointSlice</span>&lt;<span class="tok-ty">f32</span>&gt;) {
+    <span class="tok-kw">let</span> idx = thread::index_1d();
+    <span class="tok-kw">let</span> idx_raw = idx.get();
+    <span class="tok-kw">if let</span> Some(c_elem) = c.get_mut(idx) {
+        *c_elem = a[idx_raw] + b[idx_raw];
+    }
+}</code></pre>
+      </div>
+
+      <p>
+        Running <code>cargo oxide lean-export safe_vecadd --function vecadd</code> prints a standalone Lean file with four parts:
+      </p>
+      <ol>
+        <li><strong><code>def mirFunc</code></strong>: <code>vecadd</code>'s 26 basic blocks copied 1-to-1 into Lean (floating-point math like <code>a + b</code> becomes <code>.opaqueVal</code>, since float values never affect <em>which</em> memory index a thread accesses).</li>
+        <li><strong><code>mir_def_sym_table mirFunc</code></strong>: One compile-time command that builds our symbolic lookup tables.</li>
+        <li><strong><code>mirFunc_valid</code> &amp; <code>mirAllEvents_eq</code></strong>: Short check theorems that make Lean's kernel verify those tables.</li>
+        <li><strong><code>theorem verify_no_oob_idx_param0</code></strong>: A 2-line proof that <code>a[idx_raw]</code> stays in bounds.</li>
+      </ol>
+      <p>
+        We will go through those four parts in order and stop right after <code>no_oob_idx(a)</code>. Other checks like <code>disjoint_writes</code> can wait for a later post.
+      </p>
+
+      <h2>1. How <code>mir_def_sym_table</code> Runs at Compile Time</h2>
+      <p>
+        Right below <code>def mirFunc</code>, the exported file calls <code>mir_def_sym_table mirFunc</code>. Lean processes a file from top to bottom one command at a time, so by the time it reaches that line, <code>mirFunc</code> is already compiled and stored in Lean's symbol table.
+      </p>
+      <p>
+        Here are the first five lines of how <code>mir_def_sym_table</code> is defined in <code>Tactic.lean</code>:
+      </p>
+
+      <div class="code-card">
+        <div class="code-card-header">
+          <span>CudaOxide/Proofs/Program/Tactic.lean:37-41</span>
+          <span>Compile-time elaboration callback</span>
+        </div>
+        <pre><code><span class="tok-kw">elab</span> <span class="tok-str">"mir_def_sym_table "</span> f:ident : command =&gt; <span class="tok-kw">do</span>
+  Command.liftTermElabM <span class="tok-kw">do</span>
+    <span class="tok-kw">let</span> ns &larr; getCurrNamespace
+    <span class="tok-kw">let</span> fExpr &larr; Term.elabTerm (&larr; `($f:ident)) (some (mkConst ``<span class="tok-ty">MirFunc</span>))
+    <span class="tok-kw">let</span> fVal &larr; <span class="tok-kw">unsafe</span> evalExpr <span class="tok-ty">MirFunc</span> (mkConst ``<span class="tok-ty">MirFunc</span>) fExpr</code></pre>
+      </div>
+
+      <ul>
+        <li><strong>Register a custom keyword (<code>elab</code>)</strong>: Elaboration is Lean's compile-time pass. Here we tell Lean that whenever it sees <code>mir_def_sym_table</code> followed by a kernel name <code>f</code>, it should run this outer <code>do</code> closure with Lean's top-level command context and state (<code>cmd_ctx, cmd_st</code>).</li>
+        <li><strong>Open compiler access (<code>liftTermElabM</code>)</strong>: Each <code>do</code> block is just a closure waiting for state. The inner <code>do</code> builds an uncalled closure taking expression-level compiler state (<code>term_ctx, term_st</code>), and <code>liftTermElabM</code> creates that state (unlocking the typechecker and native evaluator) and runs it.</li>
+        <li><strong>Call and unwrap (<code>&larr;</code>)</strong>: Helpers like <code>getCurrNamespace</code> are functions taking <code>(term_ctx, term_st)</code> and returning a <code>Result</code>. Writing <code>:=</code> would hold onto the uncalled function; each left arrow calls it with that state and unwraps the result (just like Rust's <code>?</code>).</li>
+        <li><strong>Look up the kernel (<code>getCurrNamespace</code> + <code>elabTerm</code>)</strong>: Grabs the active namespace <code>ns</code>, then resolves the identifier <code>f</code> into a typechecked <code>MirFunc</code> expression <code>fExpr</code>.</li>
+        <li><strong>Materialize at native speed (<code>evalExpr</code>)</strong>: Evaluates <code>fExpr</code> as compiled native code into <code>fVal</code>, giving us the basic-block data structure in memory in milliseconds instead of running inside Lean's slow proof checker.</li>
+      </ul>
+
+      <!-- ===============================================================
+           VISUAL 1: SIDE-BY-SIDE LEAN <-> DESUGARED RUST CLOSURES
+           =============================================================== -->
+      <section class="viz-card" aria-label="Exact Rust closure translation of Tactic.lean lines 37 to 41">
+        <div class="viz-header">
+          <div class="viz-title-group">
+            <span class="viz-eyebrow">Visual 1 &middot; Closures Inside Closures</span>
+            <h3 class="viz-title">Exact Rust Equivalent of Those 5 Lines</h3>
+          </div>
+          <div class="viz-controls">
+            <button class="seg-btn active-neutral" id="btnElabPlay" type="button">Pause step-through</button>
+          </div>
+        </div>
+
+        <div class="v1-grid" id="v1Grid">
+          <!-- Left: Real Lean 5 Lines -->
+          <div class="v1-pane">
+            <div class="v1-pane-hdr">
+              <span>Tactic.lean:37-41 (Lean 4)</span>
+              <span>Click any line</span>
+            </div>
+            <div class="v1-line is-active" data-step="0"><span class="v1-lnum">37</span><span><span class="tok-kw">elab</span> <span class="tok-str">"mir_def_sym_table "</span> f : <span class="tok-ty">command</span> =&gt; <span class="tok-kw">do</span></span></div>
+            <div class="v1-line" data-step="1"><span class="v1-lnum">38</span><span>  Command.<span class="tok-fn">liftTermElabM</span> <span class="tok-kw">do</span></span></div>
+            <div class="v1-line" data-step="2"><span class="v1-lnum">39</span><span>    <span class="tok-kw">let</span> ns <span class="tok-attr">&larr;</span> <span class="tok-fn">getCurrNamespace</span></span></div>
+            <div class="v1-line" data-step="3"><span class="v1-lnum">40</span><span>    <span class="tok-kw">let</span> fExpr <span class="tok-attr">&larr;</span> <span class="tok-fn">elabTerm</span> (<span class="tok-attr">&larr;</span> `($f)) <span class="tok-ty">MirFunc</span></span></div>
+            <div class="v1-line" data-step="4"><span class="v1-lnum">41</span><span>    <span class="tok-kw">let</span> fVal <span class="tok-attr">&larr;</span> <span class="tok-kw">unsafe</span> <span class="tok-fn">evalExpr</span> <span class="tok-ty">MirFunc</span> fExpr</span></div>
+          </div>
+
+          <!-- Right: Desugared Rust Closures -->
+          <div class="v1-pane">
+            <div class="v1-pane-hdr">
+              <span>Exact Desugared Rust Equivalent</span>
+              <span>Zero hidden state</span>
+            </div>
+            <div class="v1-line is-active" data-step="0"><span><span class="tok-kw">let</span> closure_a = |f, cmd_ctx: &amp;<span class="tok-ty">CmdCtx</span>, cmd_st: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">CmdSt</span>| {</span></div>
+            <div class="v1-line" data-step="1"><span>  <span class="tok-kw">let</span> inner = |term_ctx: &amp;<span class="tok-ty">TermCtx</span>, term_st: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">TermSt</span>| {</span></div>
+            <div class="v1-line" data-step="2"><span>    <span class="tok-kw">let</span> ns = <span class="tok-fn">get_curr_namespace</span>(term_ctx, term_st)<span class="tok-attr">?</span>;</span></div>
+            <div class="v1-line" data-step="3"><span>    <span class="tok-kw">let</span> tmp = <span class="tok-fn">quote_ident</span>(f, term_ctx, term_st)<span class="tok-attr">?</span>;</span></div>
+            <div class="v1-line" data-step="3"><span>    <span class="tok-kw">let</span> f_expr = <span class="tok-fn">elab_term</span>(tmp, <span class="tok-ty">MirFunc</span>, term_ctx, term_st)<span class="tok-attr">?</span>;</span></div>
+            <div class="v1-line" data-step="4"><span>    <span class="tok-kw">let</span> f_val = <span class="tok-kw">unsafe</span> { <span class="tok-fn">eval_expr</span>(f_expr, term_ctx, term_st)<span class="tok-attr">?</span> };</span></div>
+            <div class="v1-line" data-step="1"><span>    <span class="tok-ty">Ok</span>(())</span></div>
+            <div class="v1-line" data-step="1"><span>  };</span></div>
+            <div class="v1-line" data-step="1"><span>  <span class="tok-kw">let</span> closure_b = <span class="tok-fn">lift_term_elab_m</span>(inner);</span></div>
+            <div class="v1-line" data-step="1"><span>  <span class="tok-fn">closure_b</span>(cmd_ctx, cmd_st)</span></div>
+            <div class="v1-line is-active" data-step="0"><span>};</span></div>
+          </div>
+        </div>
+
+        <div class="elab-explain" id="elabExplain">
+          <strong>Line 37 (Outer <code>do</code> closure):</strong> Registers <code>closure_a</code> for the keyword <code>mir_def_sym_table</code>. When Lean hits that command in <code>Vecadd.lean</code>, it passes the parsed name <code>f</code> (<code>mirFunc</code>) plus top-level <code>(cmd_ctx, cmd_st)</code>.
+        </div>
+
+        <div class="viz-caption">
+          Click any line on either side to see how both <code>do</code> blocks and every <code>&larr;</code> expand into ordinary Rust closures and <code>?</code> calls.
+        </div>
+      </section>
+
+      <h2>2. What <code>mir_def_sym_table</code> Builds in Memory</h2>
+      <p>
+        With <code>fVal</code> in memory, <code>mir_def_sym_table</code> generates a few separate top-level tables:
+      </p>
+      <ul>
+        <li><strong><code>symTable</code> (1 entry record per basic block, <code>symInv_0 .. symInv_25</code>)</strong>: Stores the facts guaranteed on <em>every entry</em> into block <code>b</code> (<code>reachable</code>, <code>pathCond</code>, cross-block <code>regs</code> formulas, barrier step counters, and loop upper bounds). When a kernel has loops, a single top-to-bottom pass skips backward jumps, so <code>stabilizeSymTable</code> re-checks back-jumps and widens any changing variable to <code>.unk</code> ("unknown") until every entry record holds on every iteration.</li>
+        <li><strong><code>symSummary</code> (1 kernel-wide hardware struct)</strong>: Tracks constant byte and column sizes passed into async TMA copies and Blackwell <code>TMEM</code> / <code>tcgen05</code> instructions (empty <code>{}</code> on plain <code>vecadd</code>).</li>
+        <li><strong>4 Symbolic Event Lists</strong>: Walks reachable blocks once and appends <strong>one symbolic row per instruction</strong> (not per GPU thread, and not per block):
+          <code>symMemEvents</code> (<code>vecadd</code> has 26 blocks, which produce <strong>3 rows</strong>: <code>READ a</code>, <code>READ b</code>, <code>WRITE c</code>),
+          <code>symAssertEvents</code> (Rust <code>mir.assert</code> checks removed before PTX),
+          <code>symTmemEvents</code> (2D <code>128 x 512</code> Blackwell <code>TMEM</code> accesses), and
+          <code>symRankEvents</code> (2-CTA peer checks).</li>
+      </ul>
+      <p>
+        Every address or condition field (<code>indexOpt</code>, <code>condOpt</code>, <code>relAddrOpt</code>, <code>rankOpt</code>) is an <strong><code>Option</code></strong>, which is how we fail closed. When we can track the value statically, it stores <code>some(bx * 256 + tx)</code>. When a value comes from something we cannot know at compile time (like <code>let i = table[tid]; c[i] = 1.0</code>, where <code>table[tid]</code> loads <code>.unk</code> from memory), <code>indexOpt</code> stores <code>none</code> and the proof rejects the kernel instead of guessing.
+      </p>
+
+      <!-- ===============================================================
+           VISUAL 2: SYMTABLE + 3-ROW EVENT FUNNEL + *Opt FAIL-CLOSED TOGGLE
+           =============================================================== -->
+      <section class="viz-card" aria-label="What mir_def_sym_table builds at compile time">
+        <div class="viz-header">
+          <div class="viz-title-group">
+            <span class="viz-eyebrow">Visual 2 &middot; Symbolic Tables &amp; Option</span>
+            <h3 class="viz-title">What <code>mir_def_sym_table</code> Builds for <code>vecadd</code></h3>
+          </div>
+          <div class="viz-controls">
+            <button class="seg-btn active-safe" id="btnOptSafe" type="button">Static: a[idx_raw] (some)</button>
+            <button class="seg-btn" id="btnOptDyn" type="button">Dynamic: c[table[tid]] (none)</button>
+          </div>
+        </div>
+
+        <div class="viz-svg-wrap">
+          <svg class="viz-svg" viewBox="0 0 860 390" role="img" aria-label="Diagram of 26 basic blocks funneling into symTable and 3 rows of symMemEvents">
+            <defs>
+              <marker id="v2-arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--emerald-border)" />
+              </marker>
+              <marker id="v2-arr-vi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--violet-border)" />
+              </marker>
+              <marker id="v2-arr-rd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--red-border)" />
+              </marker>
+            </defs>
+
+            <!-- Top Row: 26 Basic Blocks of vecadd (aligned to bottom 2-column grid) -->
+            <text x="16" y="22" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--fg-muted)">INPUT: mirFunc.blocks (26 BASIC BLOCKS OF vecadd)</text>
+
+            <rect x="16" y="34" width="264" height="72" rx="9" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="5 3" />
+            <text x="28" y="55" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">Blocks 0 .. 20</text>
+            <text x="28" y="73" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Index math + c.get_mut branch</text>
+            <text x="28" y="92" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg-dim)">0 loads/stores &rarr; []</text>
+
+            <rect x="296" y="34" width="180" height="72" rx="9" fill="var(--emerald-soft)" stroke="var(--emerald-border)" stroke-width="1.8" />
+            <text x="308" y="55" font-family="Inter, sans-serif" font-size="12.3" font-weight="700" fill="var(--emerald-text)">Block 21 (1 load)</text>
+            <text x="308" y="74" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg)">load a[idx_raw]</text>
+            <text x="308" y="92" font-family="JetBrains Mono, monospace" font-size="10.6" font-weight="700" fill="var(--emerald-text)">emits &rarr; [ Row #0 ]</text>
+
+            <rect id="v2Blk22Rect" x="488" y="34" width="192" height="72" rx="9" fill="var(--violet-soft)" stroke="var(--violet-border)" stroke-width="1.8" />
+            <text id="v2Blk22Title" x="500" y="55" font-family="Inter, sans-serif" font-size="12.3" font-weight="700" fill="var(--violet-text)">Block 22 (load + store)</text>
+            <text id="v2Blk22Code" x="500" y="74" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg)">load b[idx]; store c[idx]</text>
+            <text id="v2Blk22Out" x="500" y="92" font-family="JetBrains Mono, monospace" font-size="10.6" font-weight="700" fill="var(--violet-text)">emits &rarr; [ Row #1, #2 ]</text>
+
+            <rect x="692" y="34" width="152" height="72" rx="9" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="5 3" />
+            <text x="704" y="55" font-family="Inter, sans-serif" font-size="12.3" font-weight="700" fill="var(--fg)">Blocks 23 .. 25</text>
+            <text x="704" y="73" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Cleanup &amp; return</text>
+            <text x="704" y="92" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg-dim)">0 ops &rarr; []</text>
+
+            <!-- Straight vertical flow arrows -->
+            <line x1="148" y1="106" x2="148" y2="152" stroke="var(--violet-border)" stroke-width="2" class="anim-dash" marker-end="url(#v2-arr-vi)" />
+            <text x="156" y="134" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--fg-muted)">all 26 blocks</text>
+
+            <line x1="386" y1="106" x2="386" y2="152" stroke="var(--emerald-border)" stroke-width="2" class="anim-dash" marker-end="url(#v2-arr-em)" />
+            <line id="v2Arr22" x1="584" y1="106" x2="584" y2="152" stroke="var(--violet-border)" stroke-width="2" class="anim-dash" marker-end="url(#v2-arr-vi)" />
+
+            <!-- Left Output: symTable + symSummary -->
+            <rect x="16" y="158" width="264" height="214" rx="10" fill="var(--bg-subtle)" stroke="var(--violet-border)" stroke-width="1.8" />
+            <text x="28" y="180" font-family="JetBrains Mono, monospace" font-size="11.2" font-weight="700" fill="var(--violet-text)">1. symTable (26 Entry Records)</text>
+            <rect x="28" y="190" width="240" height="102" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="38" y="209" font-family="JetBrains Mono, monospace" font-size="10.5" fill="var(--fg)">symInv_21 (entry to Block 21):</text>
+            <text x="38" y="227" font-family="JetBrains Mono, monospace" font-size="10.4" fill="var(--emerald-text)">&bull; reachable = true</text>
+            <text x="38" y="244" font-family="JetBrains Mono, monospace" font-size="10.4" fill="var(--fg-body)">&bull; pathCond  = (idx &lt; c.len)</text>
+            <text x="38" y="261" font-family="JetBrains Mono, monospace" font-size="10.4" fill="var(--fg-body)">&bull; regs[v6]  = bx*256 + tx</text>
+            <text x="38" y="278" font-family="JetBrains Mono, monospace" font-size="10.4" fill="var(--fg-muted)">&bull; phaseSpec = 0 (0 barriers)</text>
+
+            <rect x="28" y="302" width="240" height="56" rx="7" fill="var(--amber-soft)" stroke="var(--amber-border)" />
+            <text x="38" y="322" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--amber-text)">2. symSummary = {}</text>
+            <text x="38" y="341" font-family="Inter, sans-serif" font-size="11" fill="var(--fg-muted)">TMA / TMEM sizes (empty here)</text>
+
+            <!-- Right Output: 4 Symbolic Event Lists -->
+            <rect id="v2EvOuter" x="296" y="158" width="548" height="214" rx="10" fill="var(--bg-subtle)" stroke="var(--emerald-border)" stroke-width="1.8" />
+            <text x="312" y="180" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700" fill="var(--emerald-text)">3. symMemEvents (3 Rows Total, NOT 1 per Thread)</text>
+
+            <!-- Table Header -->
+            <rect x="312" y="190" width="516" height="24" rx="5" fill="var(--surface-alt)" />
+            <text x="324" y="206" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--fg-muted)">ROW &amp; OP</text>
+            <text x="462" y="206" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--fg-muted)">indexOpt (Option SymInt)</text>
+            <text x="694" y="206" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--fg-muted)">pathCond</text>
+
+            <!-- Row 0 -->
+            <rect x="312" y="220" width="516" height="28" rx="5" fill="var(--surface)" stroke="var(--border)" />
+            <text x="324" y="238" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--fg)">#0 READ  a</text>
+            <text x="462" y="238" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--emerald-text)">some(bx*256 + tx)</text>
+            <text x="694" y="238" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg-body)">idx &lt; c.len</text>
+
+            <!-- Row 1 -->
+            <rect x="312" y="254" width="516" height="28" rx="5" fill="var(--surface)" stroke="var(--border)" />
+            <text x="324" y="272" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--fg)">#1 READ  b</text>
+            <text x="462" y="272" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--emerald-text)">some(bx*256 + tx)</text>
+            <text x="694" y="272" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg-body)">idx &lt; c.len</text>
+
+            <!-- Row 2 (toggles between some and none!) -->
+            <rect id="v2Row2Rect" x="312" y="288" width="516" height="28" rx="5" fill="var(--emerald-soft)" stroke="var(--emerald-border)" stroke-width="1.5" />
+            <text id="v2Row2Op" x="324" y="306" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--fg)">#2 WRITE c</text>
+            <text id="v2Row2Opt" x="462" y="306" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--emerald-text)">some(bx*256 + tx)</text>
+            <text id="v2Row2Cond" x="694" y="306" font-family="JetBrains Mono, monospace" font-size="10.8" fill="var(--fg-body)">idx &lt; c.len</text>
+
+            <!-- Bottom Status Strip inside Right Card -->
+            <rect id="v2StatusRect" x="312" y="324" width="516" height="34" rx="6" fill="var(--emerald-bg)" />
+            <circle id="v2StatusDot" cx="328" cy="341" r="5" fill="var(--emerald-border)" class="anim-pulse" />
+            <text id="v2StatusText" x="342" y="345" font-family="JetBrains Mono, monospace" font-size="10.3" font-weight="600" fill="var(--emerald-text)">+ 2 asserts, 0 TMEM, 0 rank ops &middot; Every *Opt = some (safe)</text>
+          </svg>
+        </div>
+
+        <div class="viz-caption">
+          Toggle between <strong>Static: a[idx_raw]</strong> and <strong>Dynamic: c[table[tid]]</strong> to see how <code>indexOpt = none</code> fails the proof closed.
+        </div>
+      </section>
+
+      <h2>3. Finding vs. Checking (<code>mirFunc_valid</code> &amp; <code>mirAllEvents_eq</code>)</h2>
+      <p>
+        Notice that <code>evalExpr</code> ran <code>unsafe</code> native code to build those tables. That is still safe because Lean's proof kernel <strong>does not trust how the tables were built</strong>. Right below <code>mir_def_sym_table</code>, two <code>rfl</code> theorems make Lean's kernel check them directly.
+      </p>
+      <p>
+        It is like <strong>solving a Sudoku grid vs. checking a finished one</strong>. Lean's kernel is a small interpreter (~100x slower than C), so searching for loop invariants inside it would time out on 350-block Blackwell kernels. Splitting <strong>Finding</strong> from <strong>Checking</strong> keeps verification fast for three reasons:
+      </p>
+
+      <!-- ===============================================================
+           VISUAL 3: FINDING VS CHECKING (SUDOKU SPLIT)
+           =============================================================== -->
+      <section class="viz-card" id="viz3Card" aria-label="Finding vs Checking comparison">
+        <div class="viz-header">
+          <div class="viz-title-group">
+            <span class="viz-eyebrow">Visual 3 &middot; Why 350-Block Proofs Stay Fast</span>
+            <h3 class="viz-title">Finding (Compiled Search) vs. Checking (1-Pass Kernel Proof)</h3>
+          </div>
+          <div class="viz-controls">
+            <button class="seg-btn active-neutral" id="btnV3Toggle" type="button">Pause animation</button>
+          </div>
+        </div>
+
+        <div class="viz-svg-wrap">
+          <svg class="viz-svg" viewBox="0 0 860 320" role="img" aria-label="Side by side diagram comparing Finding in compiled code vs Checking in Lean's kernel">
+            <defs>
+              <marker id="v3-arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--emerald-border)" />
+              </marker>
+            </defs>
+
+            <!-- Left Column: FINDING -->
+            <rect x="14" y="14" width="400" height="292" rx="11" fill="var(--amber-soft)" stroke="var(--amber-border)" stroke-width="1.8" />
+            <rect x="28" y="28" width="76" height="20" rx="5" fill="var(--amber-border)" />
+            <text x="66" y="42" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#ffffff">FINDING</text>
+            <text x="114" y="42" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--amber-text)">COMPILED CODE (~1 ms)</text>
+
+            <!-- Finding Item 1: Loops -->
+            <g class="v3-row-group" data-v3="0">
+              <rect id="v3Find0" class="v3-box-rect" x="28" y="58" width="372" height="72" rx="8" fill="var(--surface)" stroke="var(--amber-border)" stroke-width="2.2" />
+              <text x="40" y="77" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">1. Loops: Runs 10 to 20 passes until settled</text>
+              <text x="40" y="95" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Widens changing loop vars to .unk on back-jumps</text>
+              <rect x="48" y="104" width="320" height="18" rx="9" fill="none" stroke="var(--amber-border)" stroke-width="1.8" class="anim-orbit" />
+              <text x="208" y="117" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--amber-text)">Pass 1 &rarr; Pass 2 &rarr; ... &rarr; Fixed Point</text>
+            </g>
+
+            <!-- Finding Item 2: Branches -->
+            <g class="v3-row-group" data-v3="1">
+              <rect id="v3Find1" class="v3-box-rect" x="28" y="140" width="372" height="72" rx="8" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+              <text x="40" y="159" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">2. Branches: Walks from Block 0 &amp; merges</text>
+              <text x="40" y="177" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Traces forward jumps and joins if/else conditions</text>
+              <text x="40" y="198" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="var(--amber-text)">Block 0 &rarr; ... &rarr; Block 15 &rarr; Block 19 &rarr; Block 21</text>
+            </g>
+
+            <!-- Finding Item 3: Events -->
+            <g class="v3-row-group" data-v3="2">
+              <rect id="v3Find2" class="v3-box-rect" x="28" y="222" width="372" height="70" rx="8" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+              <text x="40" y="241" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">3. Events: Emits short candidate lists</text>
+              <text x="40" y="260" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Extracts candidate symTable + 3-row symMemEvents</text>
+              <text x="40" y="279" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="var(--fg-dim)">Untrusted until checked on the right &rarr;</text>
+            </g>
+
+            <!-- Center Arrow aligned with active row (y = 94 + row * 82) -->
+            <g id="v3CenterArrow">
+              <line x1="416" y1="94" x2="444" y2="94" stroke="var(--emerald-border)" stroke-width="2.4" marker-end="url(#v3-arr-em)" />
+            </g>
+
+            <!-- Right Column: CHECKING -->
+            <rect x="446" y="14" width="400" height="292" rx="11" fill="var(--emerald-soft)" stroke="var(--emerald-border)" stroke-width="1.8" />
+            <rect x="460" y="28" width="84" height="20" rx="5" fill="var(--emerald-border)" />
+            <text x="502" y="42" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#ffffff">CHECKING</text>
+            <text x="554" y="42" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--emerald-text)">LEAN KERNEL (rfl PROOF)</text>
+
+            <!-- Checking Item 1: 0 Loop Passes -->
+            <g class="v3-row-group" data-v3="0">
+              <rect id="v3Chk0" class="v3-box-rect" x="460" y="58" width="372" height="72" rx="8" fill="var(--surface)" stroke="var(--emerald-border)" stroke-width="2.2" />
+              <text x="472" y="77" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">1. Loops: Exactly 1 pass (0 loop passes)</text>
+              <text x="472" y="95" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Entry records already filled in; just checks jumps match</text>
+              <text x="472" y="116" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--emerald-text)">mirFunc_valid: entry + back-jump match &check;</text>
+            </g>
+
+            <!-- Checking Item 2: 16-block isolated chunks -->
+            <g class="v3-row-group" data-v3="1">
+              <rect id="v3Chk1" class="v3-box-rect" x="460" y="140" width="372" height="72" rx="8" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+              <text x="472" y="159" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">2. Isolation: Local 16-block chunks (flat RAM)</text>
+              <text x="472" y="177" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">Checks Block 21 straight from symInv_21 (no trace)</text>
+              <text x="472" y="198" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--emerald-text)">[Blocks 0..15 &check;] &middot; [Blocks 16..25 &check;]</text>
+            </g>
+
+            <!-- Checking Item 3: 1 scan reused N times -->
+            <g class="v3-row-group" data-v3="2">
+              <rect id="v3Chk2" class="v3-box-rect" x="460" y="222" width="372" height="70" rx="8" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+              <text x="472" y="241" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="var(--fg)">3. Events: 1 scan reused by every theorem</text>
+              <text x="472" y="260" font-family="Inter, sans-serif" font-size="11.5" fill="var(--fg-muted)">mirAllEvents_eq confirms 0 dropped ops once</text>
+              <text x="472" y="279" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--emerald-text)">All verify_* theorems read the 3 rows directly &check;</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="viz-caption">
+          Compiled code finds the loop invariants in milliseconds; Lean's trusted kernel checks them in a single linear pass.
+        </div>
+      </section>
+
+      <h2>4. The Specification: <code>InputEnv</code> and <code>MirNoOobGlobal</code></h2>
+      <p>
+        Now let's look at the specification itself. Before reading it, there is one natural question: how can Lean prove <code>vecadd</code> is safe at compile time when slice lengths and hardware flags only exist at runtime? Everything coming into a thread from the outside sits in one struct called <code>InputEnv</code>:
+      </p>
+
+      <div class="code-card">
+        <div class="code-card-header">
+          <span>CudaOxide/Mir/Program.lean</span>
+          <span>Pre-launch inputs + mid-kernel hardware answers</span>
+        </div>
+        <pre><code><span class="tok-kw">structure</span> <span class="tok-ty">InputEnv</span> <span class="tok-kw">where</span>
+  scalar     : <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Nat</span>                        <span class="tok-cm">-- Scalar arg `p` (`n: u32`)</span>
+  sliceLen   : <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Nat</span>                        <span class="tok-cm">-- Length `.len()` of slice `p`</span>
+  mbarFlag   : <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Bool</span> := <span class="tok-kw">fun</span> _ _ =&gt; <span class="tok-kw">false</span> <span class="tok-cm">-- `try_wait_parity` flag</span>
+  opaqueUint : <span class="tok-ty">ThreadCtx</span> &rarr; <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Nat</span> := <span class="tok-kw">fun</span> _ _ =&gt; 0 <span class="tok-cm">-- Runtime u32 (`clc`, etc.)</span>
+  nctaid     : <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Nat</span> := <span class="tok-kw">fun</span> _ =&gt; 1          <span class="tok-cm">-- Grid size `gridDim.{x,y,z}`</span>
+  electLane  : <span class="tok-ty">Nat</span> &rarr; <span class="tok-ty">Nat</span> := <span class="tok-kw">fun</span> _ =&gt; 0          <span class="tok-cm">-- Warp leader lane (`0..31`)</span></code></pre>
+      </div>
+
+      <ul>
+        <li><strong>Two halves</strong>: Pre-launch inputs (<code>scalar</code>, <code>sliceLen</code>, <code>nctaid</code>) plus mid-kernel runtime answers (<code>mbarFlag</code>, <code>opaqueUint</code>, <code>electLane</code>). Lean basically says: <em>"I don't know what <code>u32</code> or <code>bool</code> hardware will return, so prove your <code>if</code> guards, <code>&amp;</code> masks, and <code>while !try_wait</code> loops keep every thread safe for all possibilities."</em></li>
+        <li><strong>Defaults are ignored in proofs</strong>: <code>:= false</code> and <code>:= 0</code> are just shorthand for toy tests; every contract uses <code>&forall; env : InputEnv</code>, which checks <em>every</em> possible launch and hardware return value.</li>
+        <li><strong>Why <code>Nat</code> / <code>Bool</code> instead of <code>Val.unk</code>?</strong>: Floats use <code>Val.unk</code> (which acts like <code>NaN</code>), whereas real <code>Nat</code> and <code>Bool</code> variables keep math (<code>(x &amp; 7) &lt; 8</code>) and identity across <code>if</code> and <code>while</code> guards.</li>
+      </ul>
+
+      <p>
+        Here is the <code>no_oob_idx</code> specification in <code>Contracts/Program.lean</code>. To read a chain of <code>&rarr;</code> arrows in Lean, use one simple rule: <strong>everything before the final <code>&rarr;</code> is <code>IF ... AND ...</code> (handed to you as assumptions), and only the line after the final <code>&rarr;</code> is <code>THEN</code> (the goal to prove)</strong>:
+      </p>
+
+      <!-- ===============================================================
+           VISUAL 4: INPUTENV & READING MirNoOobGlobal LIVE
+           =============================================================== -->
+      <section class="viz-card" aria-label="Interactive MirNoOobGlobal specification explorer">
+        <div class="viz-header">
+          <div class="viz-title-group">
+            <span class="viz-eyebrow">Visual 4 &middot; Specification</span>
+            <h3 class="viz-title">Contract #1: <code>MirNoOobGlobal</code> on Concrete Threads</h3>
+          </div>
+          <div class="viz-controls">
+            <button class="seg-btn active-safe" id="btnSpecSafe" type="button">tx = 7 (In Bounds)</button>
+            <button class="seg-btn" id="btnSpecTail" type="button">tx = 11 (Tail Thread)</button>
+            <button class="seg-btn" id="btnSpecBug" type="button">Bug: a[idx_raw + 1]</button>
+          </div>
+        </div>
+
+        <div class="env-split">
+          <div class="env-half pre-half">
+            <div class="env-half-title">Pre-Launch Half of InputEnv</div>
+            <code id="specEnvPre">sliceLen: a = 12, b = 10, c = 10 &middot; blockDimX = 256</code>
+          </div>
+          <div class="env-half mid-half">
+            <div class="env-half-title">Mid-Kernel Half + Active Thread</div>
+            <code id="specEnvMid">t = { bx: 0, tx: 7 } &middot; idx_raw = 7</code>
+          </div>
+        </div>
+
+        <div class="spec-grid">
+          <!-- Left: Exact 8-Line Lean Contract -->
+          <div class="spec-box">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;font-weight:700;color:var(--fg-muted);margin-bottom:8px;">
+              Contracts/Program.lean:25-32 (no symTable or solver code)
+            </div>
+            <div class="spec-line st-if">
+              <span><strong>&forall;</strong> env : InputEnv, <strong>&forall;</strong> t : ThreadCtx, <strong>&forall;</strong> ev : MemEvent,</span>
+              <span class="spec-tag">PICK ANY</span>
+            </div>
+            <div class="spec-line st-pass" id="spLine1">
+              <span>f.validInput env &rarr;</span>
+              <span class="spec-tag" id="spTag1">IF #1: PASS</span>
+            </div>
+            <div class="spec-line st-pass" id="spLine2">
+              <span>f.validThread t &rarr;</span>
+              <span class="spec-tag" id="spTag2">IF #2: PASS</span>
+            </div>
+            <div class="spec-line st-pass" id="spLine3">
+              <span>EmitsEvent f env t ev &rarr;</span>
+              <span class="spec-tag" id="spTag3">IF #3: PASS</span>
+            </div>
+            <div class="spec-line st-pass" id="spLine4">
+              <span>ev.space = .global &rarr;</span>
+              <span class="spec-tag" id="spTag4">IF #4: PASS</span>
+            </div>
+            <div class="spec-line st-pass" id="spLine5">
+              <span>ev.bufId = 0 &rarr;</span>
+              <span class="spec-tag" id="spTag5">IF #5: PASS</span>
+            </div>
+            <div class="spec-line st-pass" id="spLineGoal">
+              <span><strong>ev.index &lt; env.sliceLen 0</strong></span>
+              <span class="spec-tag" id="spTagGoal">THEN: 7 &lt; 12 &check;</span>
+            </div>
+          </div>
+
+          <!-- Right: Plain-English Trace -->
+          <div class="spec-box" id="specExplainBox" style="display:flex;flex-direction:column;justify-content:space-between;">
+            <div>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;font-weight:700;color:var(--violet-text);margin-bottom:8px;" id="specModeHeader">
+                SCENARIO 1 &middot; ACTIVE THREAD (tx = 7)
+              </div>
+              <p style="font-size:14px;line-height:1.55;margin-bottom:12px;" id="specModeBody">
+                <code>requires</code> holds because <code>a.len (12) &gt;= c.len (10)</code>. Thread <code>tx = 7</code> passes <code>c.get_mut(7)</code> (<code>7 &lt; 10</code>) and executes <code>load a[7]</code> in Block 21, emitting concrete event <code>ev = { global, bufId: 0, index: 7 }</code>.
+              </p>
+            </div>
+            <div class="pw-goal-box" id="specVerdictBox">
+              <div class="pw-goal-hdr">Contract Check on Slice a (param 0)</div>
+              <div id="specVerdictText">All 5 IF premises hold, and <code>ev.index (7) &lt; a.len (12)</code> holds. You can read these 8 lines directly without touching any solver code.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="viz-caption">
+          Switch between an in-bounds thread, an out-of-range tail thread, and an off-by-one bug (<code>a[idx_raw + 1]</code>) to see how each <code>IF</code> and <code>THEN</code> line behaves.
+        </div>
+      </section>
+
+      <h2>5. How the Proof of <code>no_oob_idx(a)</code> Works</h2>
+      <p>
+        Here is the generated proof for parameter <code>0</code> (<code>slice a</code>):
+      </p>
+
+      <div class="code-card">
+        <div class="code-card-header">
+          <span>Generated Vecadd.lean</span>
+          <span style="color:#34d399;">2-line kernel proof &middot; 0 sorryAx</span>
+        </div>
+        <pre><code><span class="tok-kw">theorem</span> <span class="tok-fn">verify_no_oob_idx_param0</span> :
+    CudaOxide.Contracts.Program.<span class="tok-ty">MirNoOobGlobal</span> mirFunc 0 := <span class="tok-kw">by</span>
+  <span class="tok-kw">apply</span> <span class="tok-fn">vcNoOobGlobal_of_table</span> mirFunc_valid mirEvents_eq (<span class="tok-kw">by</span> <span class="tok-attr">mir_bind_events</span>)
+  <span class="tok-attr">mir_vc</span> mirFunc</code></pre>
+      </div>
+
+      <p>
+        Here is what happens across those two lines:
+      </p>
+      <ul>
+        <li><strong>Line 1 (<code>apply vcNoOobGlobal_of_table ...</code>)</strong> calls our reusable bridge theorem in <code>Vc.lean</code>. That theorem expects <strong>4</strong> inputs: (1) <code>mirFunc_valid</code>, (2) <code>mirEvents_eq</code>, (3) <code>(by mir_bind_events)</code> (which filters the 3-row <code>symMemEvents</code> list down to <code>bufId == 0</code>, leaving <code>[Row #0: READ a]</code>), and (4) <code>?hvc</code> (the integer math goal). Passing the first <strong>3</strong> inputs leaves <code>?hvc</code> as the remaining goal. And because library theorems are opaque once compiled, <strong>Lean never re-runs <code>Vc.lean</code>'s proof body when compiling a kernel</strong>.</li>
+        <li><strong>Inside <code>vcNoOobGlobal_of_table</code> (6 lines proved once in our library)</strong>: Unpacks any concrete GPU thread <code>t</code> and memory access <code>ev</code>, matches <code>ev</code> to <code>Row #0</code> in Block 21, confirms <code>Row #0</code> survived the slice-0 filter, plugs <code>Row #0</code>'s path condition into <code>?hvc</code>, unwraps <code>some(bx * 256 + tx)</code>, and concludes <code>ev.index &lt; a.len()</code>.</li>
+        <li><strong>Line 2 (<code>mir_vc mirFunc</code>)</strong>: Unfolds the symbolic math expressions (<code>SymBool.holds</code> and <code>SymInt.eval</code>, peeling off Rust's <code>0/1</code> <code>Option</code> tag from <code>c.get_mut</code>) into plain integer inequalities and hands them to Lean's integer solver (<code>omega</code>): <code>idx &lt; c.len</code> and <code>c.len &lt;= a.len</code> imply <code>idx &lt; a.len</code>.</li>
+      </ul>
+
+      <!-- ===============================================================
+           VISUAL 5: 7-STEP FULL PROOF STEPPER (vcNoOobGlobal_of_table + mir_vc)
+           =============================================================== -->
+      <section class="viz-card" aria-label="Step-by-step walkthrough of vcNoOobGlobal_of_table and mir_vc">
+        <div class="viz-header">
+          <div class="viz-title-group">
+            <span class="viz-eyebrow">Visual 5 &middot; Step-by-Step Proof</span>
+            <h3 class="viz-title">Inside <code>vcNoOobGlobal_of_table</code> and <code>mir_vc</code></h3>
+          </div>
+          <div class="viz-controls">
+            <button class="seg-btn" id="btnPfPrev" type="button">&larr; Prev</button>
+            <button class="seg-btn active-neutral" id="btnPfAuto" type="button">Pause auto-step</button>
+            <button class="seg-btn" id="btnPfNext" type="button">Next &rarr;</button>
+          </div>
+        </div>
+
+        <div class="step-pills" id="pfPills">
+          <button class="step-pill is-active" data-step="0" type="button">0. Partial apply</button>
+          <button class="step-pill" data-step="1" type="button">1. intro IFs</button>
+          <button class="step-pill" data-step="2" type="button">2. Match Row #0</button>
+          <button class="step-pill" data-step="3" type="button">3. Filter slice 0</button>
+          <button class="step-pill" data-step="4" type="button">4. Plug ?hvc</button>
+          <button class="step-pill" data-step="5" type="button">5. Unwrap some</button>
+          <button class="step-pill" data-step="6" type="button">6. mir_vc + omega</button>
+        </div>
+
+        <div class="proof-workspace">
+          <!-- Left: Code Lines -->
+          <div class="pw-code" id="pfCodeList">
+            <div class="pw-sep">In Vecadd.lean (Per-Kernel Call Site)</div>
+            <div class="pw-line is-active" data-step="0">
+              <span class="tok-kw">apply</span> <span class="tok-fn">vcNoOobGlobal_of_table</span> mirFunc_valid mirEvents_eq (<span class="tok-kw">by</span> <span class="tok-attr">mir_bind_events</span>)
+            </div>
+            <div class="pw-sep">Inside Vc.lean:519-538 (Proved Once in Library)</div>
+            <div class="pw-line" data-step="1">
+              1. <span class="tok-kw">intro</span> env t ev hIn hTh hemits hsp hbid
+            </div>
+            <div class="pw-line" data-step="2">
+              2. <span class="tok-kw">obtain</span> &lang;havoc, sev, ..., hopt, hidxEv, hpc&rang; := <span class="tok-fn">emitsEvent_mem_collect</span> ...
+            </div>
+            <div class="pw-line" data-step="3">
+              3. <span class="tok-kw">have</span> hfMem : sev &isin; sevs := <span class="tok-kw">by</span> <span class="tok-kw">rw</span> [<span class="tok-attr">&larr;</span> hevs]; <span class="tok-kw">apply</span> <span class="tok-fn">mem_dedupEvents</span> ...
+            </div>
+            <div class="pw-line" data-step="4">
+              4. <span class="tok-kw">have</span> hp := <span class="tok-fn">foldr_and_of_mem</span> _ (<span class="tok-fn">foldr_holds_to_eval</span> sevs (hvc ...)) ... hpc
+            </div>
+            <div class="pw-line" data-step="5">
+              5-6. <span class="tok-kw">rw</span> [hopt] <span class="tok-kw">at</span> hp; <span class="tok-kw">rw</span> [<span class="tok-attr">&larr;</span> hidxEv]; <span class="tok-kw">exact</span> <span class="tok-fn">symSpanInBounds_sound</span> ... hp
+            </div>
+            <div class="pw-sep">Back in Vecadd.lean (Closing ?hvc)</div>
+            <div class="pw-line" data-step="6">
+              <span class="tok-attr">mir_vc</span> mirFunc &nbsp;&nbsp;<span class="tok-cm">-- unfolds SymBool.holds + SymInt.eval &rarr; omega (0 sorryAx)</span>
+            </div>
+          </div>
+
+          <!-- Right: Live Proof State -->
+          <div class="pw-state">
+            <div>
+              <span class="pw-step-badge" id="pfBadge">STEP 0 OF 6 &middot; PARTIAL APPLY</span>
+              <h4 class="pw-step-title" id="pfTitle">Pass 3 Certificates, Leave 1 Math Goal (?hvc)</h4>
+              <p class="pw-step-desc" id="pfDesc">
+                <code>vcNoOobGlobal_of_table</code> expects 4 inputs. Passing <code>mirFunc_valid</code>, <code>mirEvents_eq</code>, and <code>sevs = [Row #0]</code> fills the first 3 slots and turns the 4th slot (<code>?hvc</code>) into the only goal left for <code>mir_vc</code>.
+              </p>
+            </div>
+            <div class="pw-goal-box">
+              <div class="pw-goal-hdr" id="pfGoalHdr">Live Proof State</div>
+              <div id="pfGoalBody">
+                Before: <code>MirNoOobGlobal mirFunc 0</code> (26 MIR blocks)<br>
+                After: <code>?hvc : Row0.pathCond.holds &rarr; Row0.index.eval &lt; a.len</code>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="viz-caption">
+          Click any step pill (or use <strong>Prev / Next</strong>) to inspect how the 6-line library bridge connects concrete thread execution to <code>omega</code>.
+        </div>
+      </section>
+
+      <h2>Wrapping Up</h2>
+      <p>
+        To recap what it took to verify <code>no_oob_idx(a)</code>:
+      </p>
+      <ul>
+        <li><strong>An 8-line specification (<code>MirNoOobGlobal</code>)</strong> that states <em>what</em> is safe in plain <code>IF ... THEN</code> logic, with no solver details mixed in.</li>
+        <li><strong>Fast native finding (<code>mir_def_sym_table</code>)</strong> paired with <strong>1-pass kernel checking (<code>rfl</code>)</strong> so large GPU kernels verify quickly with flat memory.</li>
+        <li><strong>One 6-line bridge theorem (<code>vcNoOobGlobal_of_table</code>)</strong> proved once in our library, turning 26 basic blocks into one integer inequality for <code>omega</code> (<code>0 sorryAx</code>).</li>
+      </ul>
+
+      <div class="thesis-callout">
+        <div class="thesis-callout-title">Try It Yourself</div>
+        Run <code>cargo oxide lean-export safe_vecadd --function vecadd</code> inside <a href="https://github.com/NVIDIA/cuda-rust" target="_blank" rel="noopener"><code>cuda-oxide</code></a> to inspect the file we walked through here. In a later post, we can look at how two-thread proofs like <code>disjoint_writes</code> and barrier phases work the same way.
+      </div>
+
+      <footer class="post-footer">
+        <div>&larr; <a href="/posts/provably-safe-gpu-kernels/">Part 1: Provably Safe and Fast GPU Kernels in Rust</a></div>
+        <div><a href="https://github.com/NVIDIA/cuda-rust" target="_blank" rel="noopener">NVIDIA/cuda-rust</a></div>
+      </footer>
+    </article>
+  </main>
+
+  <script>
+    /* 1. Theme toggle + Reading progress bar */
+    const themeToggle = document.getElementById('themeToggle');
+    function syncThemeBtn() {
+      const cur = document.documentElement.getAttribute('data-theme');
+      themeToggle.textContent = cur === 'dark' ? 'Light mode' : 'Dark mode';
+    }
+    syncThemeBtn();
+    themeToggle.addEventListener('click', () => {
+      const root = document.documentElement;
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('np-theme', next);
+      syncThemeBtn();
+    });
+
+    const progressBar = document.getElementById('progressBar');
+    window.addEventListener('scroll', () => {
+      const docH = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = docH > 0 ? Math.min(100, Math.max(0, (window.scrollY / docH) * 100)) : 0;
+      progressBar.style.width = pct + '%';
+    }, { passive: true });
+
+    /* 2. Visual 1: Side-by-side Lean <-> Desugared Rust Closures */
+    const elabNotes = [
+      '<strong>Line 37 (Outer <code>do</code> closure):</strong> Registers <code>closure_a</code> for <code>mir_def_sym_table</code>. When Lean reaches that command in <code>Vecadd.lean</code>, it passes the parsed name <code>f</code> (<code>mirFunc</code>) plus top-level <code>(cmd_ctx, cmd_st)</code>.',
+      '<strong>Line 38 (<code>Command.liftTermElabM do</code>):</strong> Builds the uncalled <code>inner</code> closure, passes it to <code>lift_term_elab_m</code> (which returns <code>closure_b</code>), and calls <code>closure_b(cmd_ctx, cmd_st)</code> right away to create <code>(term_ctx, term_st)</code> and run <code>inner</code>.',
+      '<strong>Line 39 (<code>let ns &larr; getCurrNamespace</code>):</strong> Calls <code>get_curr_namespace(term_ctx, term_st)?</code>. Writing <code>:=</code> would hold onto the uncalled function; <code>&larr;</code> calls it and unwraps <code>Ok(ns)</code> (or short-circuits on <code>Err</code>).',
+      '<strong>Line 40 (Nested <code>&larr;</code> + <code>Term.elabTerm</code>):</strong> Lean hoists the inner <code>(&larr; `($f))</code> to a temporary <code>tmp</code> first, then calls <code>elab_term</code> to look up <code>mirFunc</code> in the symbol table and check its type is <code>MirFunc</code>.',
+      '<strong>Line 41 (<code>unsafe evalExpr</code>):</strong> Runs <code>f_expr</code> as compiled native code into <code>f_val: MirFunc</code> in ~1 ms instead of interpreting basic blocks inside Lean\'s slow proof checker.'
+    ];
+    const v1Lines = document.querySelectorAll('#v1Grid .v1-line');
+    const elabExplain = document.getElementById('elabExplain');
+    const btnElabPlay = document.getElementById('btnElabPlay');
+    let elabIdx = 0;
+    let elabPlaying = true;
+
+    function setElabStep(idx) {
+      elabIdx = idx;
+      v1Lines.forEach(l => l.classList.toggle('is-active', Number(l.dataset.step) === idx));
+      elabExplain.innerHTML = elabNotes[idx];
+    }
+
+    v1Lines.forEach(l => {
+      l.addEventListener('click', () => {
+        elabPlaying = false;
+        btnElabPlay.textContent = 'Resume step-through';
+        btnElabPlay.classList.remove('active-neutral');
+        setElabStep(Number(l.dataset.step));
+      });
+    });
+
+    btnElabPlay.addEventListener('click', () => {
+      elabPlaying = !elabPlaying;
+      btnElabPlay.textContent = elabPlaying ? 'Pause step-through' : 'Resume step-through';
+      btnElabPlay.classList.toggle('active-neutral', elabPlaying);
+    });
+
+    setInterval(() => {
+      if (elabPlaying) setElabStep((elabIdx + 1) % 5);
+    }, 3600);
+
+    /* 3. Visual 2: Static some(...) vs Dynamic none fail-closed switch */
+    const btnOptSafe = document.getElementById('btnOptSafe');
+    const btnOptDyn = document.getElementById('btnOptDyn');
+    const v2Blk22Rect = document.getElementById('v2Blk22Rect');
+    const v2Blk22Title = document.getElementById('v2Blk22Title');
+    const v2Blk22Code = document.getElementById('v2Blk22Code');
+    const v2Blk22Out = document.getElementById('v2Blk22Out');
+    const v2Arr22 = document.getElementById('v2Arr22');
+    const v2EvOuter = document.getElementById('v2EvOuter');
+    const v2Row2Rect = document.getElementById('v2Row2Rect');
+    const v2Row2Op = document.getElementById('v2Row2Op');
+    const v2Row2Opt = document.getElementById('v2Row2Opt');
+    const v2StatusRect = document.getElementById('v2StatusRect');
+    const v2StatusDot = document.getElementById('v2StatusDot');
+    const v2StatusText = document.getElementById('v2StatusText');
+
+    btnOptSafe.addEventListener('click', () => {
+      btnOptSafe.className = 'seg-btn active-safe';
+      btnOptDyn.className = 'seg-btn';
+      v2Blk22Rect.setAttribute('fill', 'var(--violet-soft)');
+      v2Blk22Rect.setAttribute('stroke', 'var(--violet-border)');
+      v2Blk22Title.setAttribute('fill', 'var(--violet-text)');
+      v2Blk22Code.textContent = 'load b[idx]; store c[idx]';
+      v2Blk22Out.setAttribute('fill', 'var(--violet-text)');
+      v2Arr22.setAttribute('stroke', 'var(--violet-border)');
+      v2Arr22.setAttribute('marker-end', 'url(#v2-arr-vi)');
+      v2EvOuter.setAttribute('stroke', 'var(--emerald-border)');
+      v2Row2Rect.setAttribute('fill', 'var(--emerald-soft)');
+      v2Row2Rect.setAttribute('stroke', 'var(--emerald-border)');
+      v2Row2Op.textContent = '#2 WRITE c';
+      v2Row2Opt.textContent = 'some(bx*256 + tx)';
+      v2Row2Opt.setAttribute('fill', 'var(--emerald-text)');
+      v2StatusRect.setAttribute('fill', 'var(--emerald-bg)');
+      v2StatusDot.setAttribute('fill', 'var(--emerald-border)');
+      v2StatusText.setAttribute('fill', 'var(--emerald-text)');
+      v2StatusText.textContent = '+ 2 asserts, 0 TMEM, 0 rank ops · Every *Opt = some (safe)';
+    });
+
+    btnOptDyn.addEventListener('click', () => {
+      btnOptDyn.className = 'seg-btn active-danger';
+      btnOptSafe.className = 'seg-btn';
+      v2Blk22Rect.setAttribute('fill', 'var(--red-soft)');
+      v2Blk22Rect.setAttribute('stroke', 'var(--red-border)');
+      v2Blk22Title.setAttribute('fill', 'var(--red-text)');
+      v2Blk22Code.textContent = 'c[table[tid]] = 1.0';
+      v2Blk22Out.setAttribute('fill', 'var(--red-text)');
+      v2Arr22.setAttribute('stroke', 'var(--red-border)');
+      v2Arr22.setAttribute('marker-end', 'url(#v2-arr-rd)');
+      v2EvOuter.setAttribute('stroke', 'var(--red-border)');
+      v2Row2Rect.setAttribute('fill', 'var(--red-soft)');
+      v2Row2Rect.setAttribute('stroke', 'var(--red-border)');
+      v2Row2Op.textContent = '#2 WRITE c[i]';
+      v2Row2Opt.textContent = 'none  (loaded .unk from memory)';
+      v2Row2Opt.setAttribute('fill', 'var(--red-text)');
+      v2StatusRect.setAttribute('fill', 'var(--red-bg)');
+      v2StatusDot.setAttribute('fill', 'var(--red-border)');
+      v2StatusText.setAttribute('fill', 'var(--red-text)');
+      v2StatusText.textContent = 'FAIL-CLOSED: indexOpt = none -> validSymFunc = false (rejected)';
+    });
+
+    /* 4. Visual 3: Synchronized row-pair highlight across Finding <-> Checking */
+    const viz3Card = document.getElementById('viz3Card');
+    const btnV3Toggle = document.getElementById('btnV3Toggle');
+    const v3CenterArrow = document.getElementById('v3CenterArrow');
+    const v3RowGroups = document.querySelectorAll('.v3-row-group');
+    let v3Idx = 0;
+    let v3Playing = true;
+
+    function setV3Row(idx) {
+      v3Idx = idx;
+      for (let i = 0; i < 3; i++) {
+        const f = document.getElementById('v3Find' + i);
+        const c = document.getElementById('v3Chk' + i);
+        const on = (i === idx);
+        f.setAttribute('stroke', on ? 'var(--amber-border)' : 'var(--border-strong)');
+        f.setAttribute('stroke-width', on ? '2.2' : '1.2');
+        c.setAttribute('stroke', on ? 'var(--emerald-border)' : 'var(--border-strong)');
+        c.setAttribute('stroke-width', on ? '2.2' : '1.2');
+      }
+      v3CenterArrow.style.transform = `translateY(${idx * 82}px)`;
+    }
+
+    v3RowGroups.forEach(g => {
+      g.addEventListener('click', () => {
+        v3Playing = false;
+        viz3Card.classList.add('paused');
+        btnV3Toggle.textContent = 'Resume animation';
+        btnV3Toggle.classList.remove('active-neutral');
+        setV3Row(Number(g.dataset.v3));
+      });
+    });
+
+    btnV3Toggle.addEventListener('click', () => {
+      v3Playing = !v3Playing;
+      viz3Card.classList.toggle('paused', !v3Playing);
+      btnV3Toggle.textContent = v3Playing ? 'Pause animation' : 'Resume animation';
+      btnV3Toggle.classList.toggle('active-neutral', v3Playing);
+    });
+
+    setInterval(() => {
+      if (v3Playing) setV3Row((v3Idx + 1) % 3);
+    }, 2800);
+
+    /* 5. Visual 4: MirNoOobGlobal 3-scenario inspector */
+    const btnSpecSafe = document.getElementById('btnSpecSafe');
+    const btnSpecTail = document.getElementById('btnSpecTail');
+    const btnSpecBug = document.getElementById('btnSpecBug');
+
+    function setSpecState(mode) {
+      btnSpecSafe.className = mode === 'safe' ? 'seg-btn active-safe' : 'seg-btn';
+      btnSpecTail.className = mode === 'tail' ? 'seg-btn active-neutral' : 'seg-btn';
+      btnSpecBug.className  = mode === 'bug'  ? 'seg-btn active-danger' : 'seg-btn';
+
+      const pre = document.getElementById('specEnvPre');
+      const mid = document.getElementById('specEnvMid');
+      const l3 = document.getElementById('spLine3');
+      const l4 = document.getElementById('spLine4');
+      const l5 = document.getElementById('spLine5');
+      const lg = document.getElementById('spLineGoal');
+      const t3 = document.getElementById('spTag3');
+      const t4 = document.getElementById('spTag4');
+      const t5 = document.getElementById('spTag5');
+      const tg = document.getElementById('spTagGoal');
+      const hdr = document.getElementById('specModeHeader');
+      const body = document.getElementById('specModeBody');
+      const verdict = document.getElementById('specVerdictText');
+
+      if (mode === 'safe') {
+        pre.textContent = 'sliceLen: a = 12, b = 10, c = 10 · blockDimX = 256';
+        mid.textContent = 't = { bx: 0, tx: 7 } · idx_raw = 7';
+        l3.className = 'spec-line st-pass'; t3.textContent = 'IF #3: a[7]';
+        l4.className = 'spec-line st-pass'; t4.textContent = 'IF #4: PASS';
+        l5.className = 'spec-line st-pass'; t5.textContent = 'IF #5: PASS';
+        lg.className = 'spec-line st-pass'; tg.textContent = 'THEN: 7 < 12 ✓';
+        hdr.textContent = 'SCENARIO 1 · ACTIVE THREAD (tx = 7)';
+        hdr.style.color = 'var(--emerald-text)';
+        body.innerHTML = '<code>requires</code> holds because <code>a.len (12) &gt;= c.len (10)</code>. Thread <code>tx = 7</code> passes <code>c.get_mut(7)</code> (<code>7 &lt; 10</code>) and executes <code>load a[7]</code> in Block 21, emitting concrete event <code>ev = { global, bufId: 0, index: 7 }</code>.';
+        verdict.innerHTML = 'All 5 IF premises hold, and <code>ev.index (7) &lt; a.len (12)</code> holds. You can read these 8 lines directly without touching any solver code.';
+      } else if (mode === 'tail') {
+        pre.textContent = 'sliceLen: a = 12, b = 10, c = 10 · blockDimX = 256';
+        mid.textContent = 't = { bx: 0, tx: 11 } · idx_raw = 11 (>= c.len)';
+        l3.className = 'spec-line st-skip'; t3.textContent = '0 EVENTS';
+        l4.className = 'spec-line st-if';   t4.textContent = 'SKIPPED';
+        l5.className = 'spec-line st-if';   t5.textContent = 'SKIPPED';
+        lg.className = 'spec-line st-pass'; tg.textContent = 'VACUOUSLY SAFE ✓';
+        hdr.textContent = 'SCENARIO 2 · TAIL THREAD (tx = 11 >= c.len)';
+        hdr.style.color = 'var(--amber-text)';
+        body.innerHTML = 'Thread <code>tx = 11</code> is a valid thread in the 256-thread block, so it still runs. Inside <code>vecadd</code>, <code>c.get_mut(11)</code> sees <code>11 &lt; 10</code> is false, returns <code>None</code>, and jumps straight to return.';
+        verdict.innerHTML = 'Because <code>EmitsEvent</code> produces <strong>zero memory events</strong> for <code>tx = 11</code>, IF #3 is false and the IF-THEN contract holds.';
+      } else {
+        pre.textContent = 'sliceLen: a = 10, b = 10, c = 10 · blockDimX = 256';
+        mid.textContent = 't = { bx: 0, tx: 9 } · buggy read a[idx_raw + 1] = a[10]';
+        l3.className = 'spec-line st-pass'; t3.textContent = 'IF #3: a[10]';
+        l4.className = 'spec-line st-pass'; t4.textContent = 'IF #4: PASS';
+        l5.className = 'spec-line st-pass'; t5.textContent = 'IF #5: PASS';
+        lg.className = 'spec-line st-fail'; tg.textContent = '10 < 10 FAILS ✗';
+        hdr.textContent = 'SCENARIO 3 · INJECTED BUG: a[idx_raw + 1]';
+        hdr.style.color = 'var(--red-text)';
+        body.innerHTML = 'Suppose we wrote <code>a[idx_raw + 1]</code>. Launch inputs <code>a.len = 10, c.len = 10</code> still satisfy <code>a.len &gt;= c.len</code>. Thread <code>tx = 9</code> passes <code>9 &lt; 10</code> and attempts to read <code>a[10]</code>.';
+        verdict.innerHTML = '<strong>Compilation stops:</strong> All 5 IF premises hold for <code>(env, tx = 9)</code>, while <code>10 &lt; 10</code> is false. Lean\'s <code>omega</code> solver rejects the proof at compile time.';
+      }
+    }
+
+    btnSpecSafe.addEventListener('click', () => setSpecState('safe'));
+    btnSpecTail.addEventListener('click', () => setSpecState('tail'));
+    btnSpecBug.addEventListener('click', () => setSpecState('bug'));
+
+    /* 6. Visual 5: 7-Step Full Proof Stepper */
+    const pfSteps = [
+      {
+        badge: 'STEP 0 OF 6 · PARTIAL APPLY',
+        title: 'Pass 3 Certificates, Leave 1 Math Goal (?hvc)',
+        desc: '<code>vcNoOobGlobal_of_table</code> expects 4 inputs. Passing <code>mirFunc_valid</code>, <code>mirEvents_eq</code>, and <code>sevs = [Row #0]</code> fills the first 3 slots and leaves the 4th slot (<code>?hvc</code>) for <code>mir_vc</code>. Once <code>Vc.lean</code> is compiled, Lean never re-runs its proof body per kernel.',
+        hdr: 'Goal Transformation at Call Site',
+        goal: 'Before: <code>MirNoOobGlobal mirFunc 0</code> (26 MIR blocks)<br>After:  <code>?hvc : Row0.pathCond.holds &rarr; Row0.index.eval &lt; a.len</code>'
+      },
+      {
+        badge: 'STEP 1 OF 6 · INSIDE Vc.lean (intro)',
+        title: 'Unpack All 5 IF Assumptions from the Spec',
+        desc: 'Because <code>MirNoOobGlobal</code> is a chain of <code>&rarr;</code> arrows, <code>intro</code> hands us an arbitrary valid launch <code>env</code>, valid thread <code>t</code>, concrete event <code>ev</code> on global slice <code>0</code>, and the execution receipt <code>hemits : EmitsEvent</code>.',
+        hdr: 'In Scope + Remaining Target',
+        goal: 'Given: <code>hIn (c.len &lt;= a.len)</code>, <code>hTh (tx &lt; 256)</code>, <code>hemits</code>, <code>ev.bufId = 0</code><br>Prove: <code>ev.index &lt; env.sliceLen 0</code>'
+      },
+      {
+        badge: 'STEP 2 OF 6 · INSIDE Vc.lean (emitsEvent_mem_collect)',
+        title: 'Connect Concrete Runtime ev to Symbolic Row #0',
+        desc: '<code>hemits</code> unpacks which block ran <code>ev</code> (Block 21). Because <code>mirFunc_valid</code> proved Block 21\'s symbolic run matches concrete execution, <code>ev</code> must match <code>sev = Row #0 (READ a)</code> with <code>indexOpt = some(idxS)</code> and <code>pathCond = true</code>.',
+        hdr: 'Witness Unpacked by obtain',
+        goal: '<code>sev = Row #0</code> &isin; <code>symMemEvents</code><br><code>hopt : indexOpt = some(bx*256+tx)</code> &middot; <code>hidxEv : idxS.eval = ev.index</code>'
+      },
+      {
+        badge: 'STEP 3 OF 6 · INSIDE Vc.lean (sev ∈ sevs)',
+        title: 'Confirm Row #0 Survived the Slice-0 Filter',
+        desc: '<code>mir_bind_events</code> filtered the 3-row <code>symMemEvents</code> list to <code>space == .global &amp;&amp; bufId == 0</code> and ran <code>dedupEvents</code> (proven lossless via <code>LawfulBEq</code>). Since <code>ev</code> hit global slice <code>0</code>, <code>Row #0</code> is inside <code>sevs = [Row #0]</code>.',
+        hdr: 'Membership Fact Established',
+        goal: '<code>hfMem : Row #0 &isin; [ Row #0 ]</code>'
+      },
+      {
+        badge: 'STEP 4 OF 6 · INSIDE Vc.lean (foldr_and_of_mem)',
+        title: 'Extract ?hvc\'s Math Guarantee for Row #0',
+        desc: '<code>foldr_and_of_mem</code> pulls out the math inequality proved for <code>Row #0</code> inside <code>sevs</code>, converts <code>.holds</code> to <code>.eval = true</code>, and feeds it <code>hpc</code> (the fact from Step 2 that <code>Row #0</code>\'s branch condition held on thread <code>t</code>).',
+        hdr: 'Extracted Bound Hypothesis (hp)',
+        goal: '<code>hp : symSpanInBounds Row0 ((Row0.indexOpt.getD 0).eval env t havoc) a.len</code>'
+      },
+      {
+        badge: 'STEP 5 OF 6 · INSIDE Vc.lean (Unwrap Option & Finish)',
+        title: 'Unwrap some(idxS) and Rewrite Back to Concrete ev.index',
+        desc: '<code>rw [hopt]</code> replaces <code>indexOpt</code> with <code>some(idxS)</code>, and <code>rw [&larr; hidxEv]</code> substitutes <code>idxS.eval = ev.index</code> right-to-left (note: <code>&larr;</code> inside <code>rw</code> just flips <code>=</code>, unrelated to <code>do</code> unwrap). That closes <code>Vc.lean</code>.',
+        hdr: 'Concrete Target Closed (Pending ?hvc)',
+        goal: '<code>ev.index &lt; env.sliceLen 0</code> &check; (once Line 2 closes <code>?hvc</code>)'
+      },
+      {
+        badge: 'STEP 6 OF 6 · LINE 2 IN Vecadd.lean (mir_vc + omega)',
+        title: 'Unfold Expressions & Solve Linear Math (0 sorryAx)',
+        desc: 'Back in <code>Vecadd.lean</code>, <code>mir_vc mirFunc</code> unfolds <code>SymBool.holds</code> (peeling Rust\'s <code>0/1</code> <code>Option</code> tag from <code>c.get_mut</code>) and <code>SymInt.eval</code> into plain integer inequalities, and Lean\'s <code>omega</code> solver closes the goal directly.',
+        hdr: 'Final Integer Goal Closed by omega',
+        goal: 'Given: <code>c.len &lt;= a.len</code> &and; <code>(bx*256 + tx) % 2^64 &lt; c.len</code><br>Proved: <code>(bx*256 + tx) % 2^64 &lt; a.len</code> &middot; <strong>0 sorryAx (QED)</strong>'
+      }
+    ];
+
+    const pfPills = document.querySelectorAll('.step-pill');
+    const pfLines = document.querySelectorAll('.pw-line');
+    const pfBadge = document.getElementById('pfBadge');
+    const pfTitle = document.getElementById('pfTitle');
+    const pfDesc = document.getElementById('pfDesc');
+    const pfGoalHdr = document.getElementById('pfGoalHdr');
+    const pfGoalBody = document.getElementById('pfGoalBody');
+    const btnPfPrev = document.getElementById('btnPfPrev');
+    const btnPfNext = document.getElementById('btnPfNext');
+    const btnPfAuto = document.getElementById('btnPfAuto');
+
+    let pfIdx = 0;
+    let pfAuto = true;
+
+    function setPfStep(idx) {
+      pfIdx = (idx + pfSteps.length) % pfSteps.length;
+      pfPills.forEach(p => p.classList.toggle('is-active', Number(p.dataset.step) === pfIdx));
+      pfLines.forEach(l => l.classList.toggle('is-active', Number(l.dataset.step) === pfIdx));
+      const s = pfSteps[pfIdx];
+      pfBadge.textContent = s.badge;
+      pfTitle.textContent = s.title;
+      pfDesc.innerHTML = s.desc;
+      pfGoalHdr.textContent = s.hdr;
+      pfGoalBody.innerHTML = s.goal;
+    }
+
+    function stopPfAuto() {
+      pfAuto = false;
+      btnPfAuto.textContent = 'Resume auto-step';
+      btnPfAuto.classList.remove('active-neutral');
+    }
+
+    pfPills.forEach(p => p.addEventListener('click', () => { stopPfAuto(); setPfStep(Number(p.dataset.step)); }));
+    pfLines.forEach(l => l.addEventListener('click', () => { stopPfAuto(); setPfStep(Number(l.dataset.step)); }));
+    btnPfPrev.addEventListener('click', () => { stopPfAuto(); setPfStep(pfIdx - 1); });
+    btnPfNext.addEventListener('click', () => { stopPfAuto(); setPfStep(pfIdx + 1); });
+    btnPfAuto.addEventListener('click', () => {
+      pfAuto = !pfAuto;
+      btnPfAuto.textContent = pfAuto ? 'Pause auto-step' : 'Resume auto-step';
+      btnPfAuto.classList.toggle('active-neutral', pfAuto);
+    });
+
+    setInterval(() => {
+      if (pfAuto) setPfStep(pfIdx + 1);
+    }, 4200);
+  </script>
+</body>
+</html>
