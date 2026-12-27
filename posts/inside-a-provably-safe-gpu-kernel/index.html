@@ -724,9 +724,13 @@
     }
 
     .step-pill {
+      display: flex;
+      align-items: center;
+      justify-content: center;
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
       font-weight: 600;
+      line-height: 1.28;
       padding: 7px 6px;
       border-radius: 8px;
       border: 1.5px solid var(--border-strong);
@@ -813,11 +817,14 @@
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
       font-weight: 700;
-      padding: 3px 9px;
+      line-height: 1.38;
+      padding: 4px 11px;
       border-radius: 999px;
       background: var(--emerald-bg);
       color: var(--emerald-text);
-      margin-bottom: 6px;
+      text-align: center;
+      text-wrap: balance;
+      margin-bottom: 8px;
     }
 
     .pw-step-title {
@@ -1394,12 +1401,16 @@
       </div>
 
       <p>
-        Here is what happens across those two lines:
+        Why do we need a bridge theorem (<code>vcNoOobGlobal_of_table</code>) between <code>MirNoOobGlobal</code> and <code>symMemEvents</code>? Because they represent symbolic values in two different forms. <code>MirNoOobGlobal</code> uses <strong>Lean's built-in <code>Nat</code> and <code>Bool</code> math expressions</strong> (<code>bx * 256 + tx</code>) inside a tiny 40-line reference interpreter (<code>execStmts</code>), so our 500-line analyzer never grades its own homework; <code>symTable</code> and <code>symMemEvents</code> store <strong>enum expression trees</strong> (<code>SymInt</code> and <code>SymBool</code>, like <code>Add(Mul(BlockX, 256), ThreadX)</code>) that we can inspect and merge across loops in a single pass. Calling <code>.eval</code> walks an enum tree back into a <code>Nat</code> or <code>Bool</code> math expression, and our library proves once that both forms keep every register matched (at block entry, through each statement, and across every jump).
+      </p>
+
+      <p>
+        With that intuition in place, here is what happens across the two proof lines:
       </p>
       <ul>
         <li><strong>Line 1 (<code>apply vcNoOobGlobal_of_table ...</code>)</strong> calls our reusable bridge theorem in <code>Vc.lean</code>. That theorem expects <strong>4</strong> inputs: (1) <code>mirFunc_valid</code>, (2) <code>mirEvents_eq</code>, (3) <code>(by mir_bind_events)</code> (which filters the 3-row <code>symMemEvents</code> list down to <code>bufId == 0</code>, leaving <code>[Row #0: READ a]</code>), and (4) <code>?hvc</code> (the integer math goal). Passing the first <strong>3</strong> inputs leaves <code>?hvc</code> as the remaining goal. And because library theorems are opaque once compiled, <strong>Lean never re-runs <code>Vc.lean</code>'s proof body when compiling a kernel</strong>.</li>
-        <li><strong>Inside <code>vcNoOobGlobal_of_table</code> (6 lines proved once in our library)</strong>: Unpacks any concrete GPU thread <code>t</code> and memory access <code>ev</code>, matches <code>ev</code> to <code>Row #0</code> in Block 21, confirms <code>Row #0</code> survived the slice-0 filter, plugs <code>Row #0</code>'s path condition into <code>?hvc</code>, unwraps <code>some(bx * 256 + tx)</code>, and concludes <code>ev.index &lt; a.len()</code>.</li>
-        <li><strong>Line 2 (<code>mir_vc mirFunc</code>)</strong>: Unfolds the symbolic math expressions (<code>SymBool.holds</code> and <code>SymInt.eval</code>, peeling off Rust's <code>0/1</code> <code>Option</code> tag from <code>c.get_mut</code>) into plain integer inequalities and hands them to Lean's integer solver (<code>omega</code>): <code>idx &lt; c.len</code> and <code>c.len &lt;= a.len</code> imply <code>idx &lt; a.len</code>.</li>
+        <li><strong>Inside <code>vcNoOobGlobal_of_table</code> (6 lines proved once in our library)</strong>: Unpacks any thread <code>t</code> and global slice-<code>0</code> access <code>ev</code>, uses that register match to map <code>ev</code> to a tree row <code>sev</code> in the 3-row <code>symMemEvents</code> list (with <code>sev.idx.eval = ev.index</code>), narrows those 3 rows via <code>ev.bufId = 0</code> down to <code>[Row #0: READ a]</code>, plugs <code>Row #0</code>'s branch guard into <code>?hvc</code>, unwraps <code>some(bx * 256 + tx)</code>, and concludes <code>ev.index &lt; a.len()</code>.</li>
+        <li><strong>Line 2 (<code>mir_vc mirFunc</code>)</strong>: Unfolds the enum-tree helpers (<code>SymBool.holds</code> and <code>SymInt.eval</code>, peeling off Rust's <code>0/1</code> <code>Option</code> tag from <code>c.get_mut</code>) into plain integer inequalities and hands them to Lean's integer solver (<code>omega</code>): <code>idx &lt; c.len</code> and <code>c.len &lt;= a.len</code> imply <code>idx &lt; a.len</code>.</li>
       </ul>
 
       <!-- ===============================================================
@@ -1421,7 +1432,7 @@
         <div class="step-pills" id="pfPills">
           <button class="step-pill is-active" data-step="0" type="button">0. Partial apply</button>
           <button class="step-pill" data-step="1" type="button">1. intro IFs</button>
-          <button class="step-pill" data-step="2" type="button">2. Match Row #0</button>
+          <button class="step-pill" data-step="2" type="button">2. Map ev &rarr; sev</button>
           <button class="step-pill" data-step="3" type="button">3. Filter slice 0</button>
           <button class="step-pill" data-step="4" type="button">4. Plug ?hvc</button>
           <button class="step-pill" data-step="5" type="button">5. Unwrap some</button>
@@ -1477,7 +1488,7 @@
         </div>
 
         <div class="viz-caption">
-          Click any step pill (or use <strong>Prev / Next</strong>) to inspect how the 6-line library bridge connects concrete thread execution to <code>omega</code>.
+          Click any step pill (or use <strong>Prev / Next</strong>) to inspect how the 6-line library bridge connects the built-in math spec to our symbolic expression trees and <code>omega</code>.
         </div>
       </section>
 
@@ -1742,42 +1753,42 @@
         goal: 'Before: <code>MirNoOobGlobal mirFunc 0</code> (26 MIR blocks)<br>After:  <code>?hvc : Row0.pathCond.holds &rarr; Row0.index.eval &lt; a.len</code>'
       },
       {
-        badge: 'STEP 1 OF 6 · INSIDE Vc.lean (intro)',
+        badge: 'STEP 1 OF 6 · Vc.lean (intro)',
         title: 'Unpack All 5 IF Assumptions from the Spec',
-        desc: 'Because <code>MirNoOobGlobal</code> is a chain of <code>&rarr;</code> arrows, <code>intro</code> hands us an arbitrary valid launch <code>env</code>, valid thread <code>t</code>, concrete event <code>ev</code> on global slice <code>0</code>, and the execution receipt <code>hemits : EmitsEvent</code>.',
+        desc: 'Because <code>MirNoOobGlobal</code> is a chain of <code>&rarr;</code> arrows, <code>intro</code> names our arbitrary valid launch <code>env</code>, valid thread <code>t</code>, memory event <code>ev</code> (in built-in <code>Nat</code> math form), <code>hemits : EmitsEvent</code>, and <code>ev.bufId = 0</code>, leaving only <code>ev.index &lt; env.sliceLen 0</code> to prove.',
         hdr: 'In Scope + Remaining Target',
         goal: 'Given: <code>hIn (c.len &lt;= a.len)</code>, <code>hTh (tx &lt; 256)</code>, <code>hemits</code>, <code>ev.bufId = 0</code><br>Prove: <code>ev.index &lt; env.sliceLen 0</code>'
       },
       {
-        badge: 'STEP 2 OF 6 · INSIDE Vc.lean (emitsEvent_mem_collect)',
-        title: 'Connect Concrete Runtime ev to Symbolic Row #0',
-        desc: '<code>hemits</code> unpacks which block ran <code>ev</code> (Block 21). Because <code>mirFunc_valid</code> proved Block 21\'s symbolic run matches concrete execution, <code>ev</code> must match <code>sev = Row #0 (READ a)</code> with <code>indexOpt = some(idxS)</code> and <code>pathCond = true</code>.',
+        badge: 'STEP 2 OF 6 · Vc.lean (emitsEvent_mem_collect)',
+        title: 'Map Built-In Spec Event ev to a Tree Row sev',
+        desc: '<code>hemits</code> says <code>ev</code> came from running <code>execStmts</code> on some reachable block <code>b</code>. Because <code>mirFunc_valid</code> keeps <code>symTable</code>\'s enum-tree registers matched with <code>execStmts</code>\'s <code>Nat</code> registers (at block entry, per statement, and across jumps), <code>ev</code> maps to some row <code>sev</code> in the 3-row <code>symMemEvents</code> list whose tree <code>.eval</code> equals <code>ev.index</code>.',
         hdr: 'Witness Unpacked by obtain',
-        goal: '<code>sev = Row #0</code> &isin; <code>symMemEvents</code><br><code>hopt : indexOpt = some(bx*256+tx)</code> &middot; <code>hidxEv : idxS.eval = ev.index</code>'
+        goal: '<code>sev &isin; symMemEvents</code> (one of <code>[READ a, READ b, WRITE c]</code>)<br><code>hopt : sev.indexOpt = some(idxS)</code> &middot; <code>hidxEv : idxS.eval = ev.index</code> &middot; <code>hpc : pathCond.eval = true</code>'
       },
       {
-        badge: 'STEP 3 OF 6 · INSIDE Vc.lean (sev ∈ sevs)',
-        title: 'Confirm Row #0 Survived the Slice-0 Filter',
-        desc: '<code>mir_bind_events</code> filtered the 3-row <code>symMemEvents</code> list to <code>space == .global &amp;&amp; bufId == 0</code> and ran <code>dedupEvents</code> (proven lossless via <code>LawfulBEq</code>). Since <code>ev</code> hit global slice <code>0</code>, <code>Row #0</code> is inside <code>sevs = [Row #0]</code>.',
-        hdr: 'Membership Fact Established',
-        goal: '<code>hfMem : Row #0 &isin; [ Row #0 ]</code>'
+        badge: 'STEP 3 OF 6 · Vc.lean (sev ∈ sevs)',
+        title: 'Narrow the 3 Rows Down to Slice 0 ([Row #0: READ a])',
+        desc: 'Step 2 only placed <code>sev</code> inside the kernel-wide 3-row list, without using <code>paramId = 0</code> yet. Here, <code>ev.space = .global</code> (<code>hsp</code>) and <code>ev.bufId = 0</code> (<code>hbid</code>) prove <code>sev</code> survives the slice-<code>0</code> filter, pinning <code>sev</code> into <code>sevs = [Row #0: READ a]</code>.',
+        hdr: 'Filtered Membership Fact Established',
+        goal: '<code>hfMem : sev &isin; sevs</code> &nbsp;(where <code>sevs = [ Row #0: READ a ]</code>)'
       },
       {
-        badge: 'STEP 4 OF 6 · INSIDE Vc.lean (foldr_and_of_mem)',
+        badge: 'STEP 4 OF 6 · Vc.lean (foldr_and_of_mem)',
         title: 'Extract ?hvc\'s Math Guarantee for Row #0',
         desc: '<code>foldr_and_of_mem</code> pulls out the math inequality proved for <code>Row #0</code> inside <code>sevs</code>, converts <code>.holds</code> to <code>.eval = true</code>, and feeds it <code>hpc</code> (the fact from Step 2 that <code>Row #0</code>\'s branch condition held on thread <code>t</code>).',
         hdr: 'Extracted Bound Hypothesis (hp)',
         goal: '<code>hp : symSpanInBounds Row0 ((Row0.indexOpt.getD 0).eval env t havoc) a.len</code>'
       },
       {
-        badge: 'STEP 5 OF 6 · INSIDE Vc.lean (Unwrap Option & Finish)',
-        title: 'Unwrap some(idxS) and Rewrite Back to Concrete ev.index',
-        desc: '<code>rw [hopt]</code> replaces <code>indexOpt</code> with <code>some(idxS)</code>, and <code>rw [&larr; hidxEv]</code> substitutes <code>idxS.eval = ev.index</code> right-to-left (note: <code>&larr;</code> inside <code>rw</code> just flips <code>=</code>, unrelated to <code>do</code> unwrap). That closes <code>Vc.lean</code>.',
-        hdr: 'Concrete Target Closed (Pending ?hvc)',
+        badge: 'STEP 5 OF 6 · Vc.lean (Unwrap Option & Finish)',
+        title: 'Unwrap some(idxS) and Rewrite Back to ev.index',
+        desc: '<code>rw [hopt]</code> unwraps <code>indexOpt = some(idxS)</code>, and <code>rw [&larr; hidxEv]</code> rewrites the evaluated tree <code>idxS.eval</code> back to <code>ev.index</code> (note: <code>&larr;</code> inside <code>rw</code> just flips <code>a = b</code>, unrelated to <code>do</code> unwrap). That closes <code>Vc.lean</code>.',
+        hdr: 'Spec Target Closed (Pending ?hvc)',
         goal: '<code>ev.index &lt; env.sliceLen 0</code> &check; (once Line 2 closes <code>?hvc</code>)'
       },
       {
-        badge: 'STEP 6 OF 6 · LINE 2 IN Vecadd.lean (mir_vc + omega)',
+        badge: 'STEP 6 OF 6 · Vecadd.lean (mir_vc + omega)',
         title: 'Unfold Expressions & Solve Linear Math (0 sorryAx)',
         desc: 'Back in <code>Vecadd.lean</code>, <code>mir_vc mirFunc</code> unfolds <code>SymBool.holds</code> (peeling Rust\'s <code>0/1</code> <code>Option</code> tag from <code>c.get_mut</code>) and <code>SymInt.eval</code> into plain integer inequalities, and Lean\'s <code>omega</code> solver closes the goal directly.',
         hdr: 'Final Integer Goal Closed by omega',
