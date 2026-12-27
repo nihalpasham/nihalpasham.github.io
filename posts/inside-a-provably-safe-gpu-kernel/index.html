@@ -973,11 +973,11 @@
       </div>
 
       <ul>
-        <li><strong>Register a custom keyword (<code>elab</code>)</strong>: Elaboration is Lean's compile-time pass. Here we tell Lean that whenever it sees <code>mir_def_sym_table</code> followed by a kernel name <code>f</code>, it should run this outer <code>do</code> closure with Lean's top-level command context and state (<code>cmd_ctx, cmd_st</code>).</li>
-        <li><strong>Open compiler access (<code>liftTermElabM</code>)</strong>: Each <code>do</code> block is just a closure waiting for state. The inner <code>do</code> builds an uncalled closure taking expression-level compiler state (<code>term_ctx, term_st</code>), and <code>liftTermElabM</code> creates that state (unlocking the typechecker and native evaluator) and runs it.</li>
-        <li><strong>Call and unwrap (<code>&larr;</code>)</strong>: Helpers like <code>getCurrNamespace</code> are functions taking <code>(term_ctx, term_st)</code> and returning a <code>Result</code>. Writing <code>:=</code> would hold onto the uncalled function; each left arrow calls it with that state and unwraps the result (just like Rust's <code>?</code>).</li>
-        <li><strong>Look up the kernel (<code>getCurrNamespace</code> + <code>elabTerm</code>)</strong>: Grabs the active namespace <code>ns</code>, then resolves the identifier <code>f</code> into a typechecked <code>MirFunc</code> expression <code>fExpr</code>.</li>
-        <li><strong>Materialize at native speed (<code>evalExpr</code>)</strong>: Evaluates <code>fExpr</code> as compiled native code into <code>fVal</code>, giving us the basic-block data structure in memory in milliseconds instead of running inside Lean's slow proof checker.</li>
+        <li><strong>Add a custom keyword (<code>elab</code>)</strong>: Tells Lean's compile-time pass that whenever it sees <code>mir_def_sym_table f</code>, it should run this outer <code>do</code> closure with top-level compiler state (<code>cmd_ctx, cmd_st</code>).</li>
+        <li><strong>Unlock the typechecker (<code>liftTermElabM</code>)</strong>: Each <code>do</code> block is just a closure that takes state; <code>liftTermElabM</code> creates the inner compiler state (<code>term_ctx, term_st</code>) needed to inspect types and run code, then calls the inner closure.</li>
+        <li><strong>Call and unwrap (<code>&larr;</code>)</strong>: Helpers like <code>getCurrNamespace</code> are functions returning a <code>Result</code>; writing <code>:=</code> would hold onto the uncalled function, whereas <code>&larr;</code> calls it with that state and unwraps the value (like Rust's <code>?</code>).</li>
+        <li><strong>Look up the kernel (<code>getCurrNamespace</code> + <code>elabTerm</code>)</strong>: Finds the current namespace <code>ns</code> and turns the name <code>f</code> into a typechecked <code>MirFunc</code> expression <code>fExpr</code>.</li>
+        <li><strong>Run as native code (<code>evalExpr</code>)</strong>: Runs <code>fExpr</code> as compiled native machine code to get the <code>MirFunc</code> struct <code>fVal</code> in milliseconds, instead of stepping through Lean's slow proof checker.</li>
       </ul>
 
       <!-- ===============================================================
